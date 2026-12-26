@@ -5,7 +5,7 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
-from callbacks import MoreCallback
+from callbacks import MoreCallback, UseKeyCallback
 from config import HARDCOVER_NEW_KEY_URL
 from i18n import SUPPORTED_LANGS, get_text
 
@@ -39,6 +39,15 @@ def all_menu_texts() -> set[str]:
 def token_keyboard(lang: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text=get_text("btn_create_key", lang), url=HARDCOVER_NEW_KEY_URL)]]
+    )
+
+
+def login_keyboard(url: str, lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=get_text("btn_login", lang), url=url)],
+            [InlineKeyboardButton(text=get_text("btn_use_key", lang), callback_data=UseKeyCallback().pack())],
+        ]
     )
 
 

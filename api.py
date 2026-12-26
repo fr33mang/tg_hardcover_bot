@@ -56,6 +56,8 @@ class HardcoverAPI:
                 headers=self.headers,
                 json={"query": query, "variables": variables or {}},
             )
+            if response.status_code == 401:
+                raise PermissionError("Hardcover 401 → /login")  # key expired or access revoked
             response.raise_for_status()
             data = response.json()
             if "errors" in data:

@@ -5,9 +5,10 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from api import HardcoverAPI
-from db import get_token, set_nav_context
+from db import set_nav_context
 from i18n import get_text
 from screen import show_screen
+from session import get_token
 from views import PAGE_SIZE, build_book_list, row_from_book, row_from_user_book
 
 router = Router()

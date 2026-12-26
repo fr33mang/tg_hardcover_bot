@@ -5,11 +5,12 @@ from aiogram.types import CallbackQuery
 
 from api import HardcoverAPI
 from callbacks import BackCallback, NoopCallback
-from db import get_nav_context, get_token
+from db import get_nav_context
 from handlers.search import render_search
 from handlers.shelves import render_library, render_list, render_shelf
 from i18n import get_text
 from screen import show_screen
+from session import get_token
 
 router = Router()
 

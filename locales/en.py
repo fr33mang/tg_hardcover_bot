@@ -5,7 +5,7 @@ STRINGS: dict[str, str] = {
     "cmd_import": "Import from Goodreads CSV",
     "cmd_language": "Change language",
     "cmd_help": "Show available commands",
-    "cmd_token": "Authorize with Hardcover token",
+    "cmd_login": "Sign in with Hardcover",
     "cmd_logout": "Log out",
     # auth
     "already_authorized": "You're already signed in. Type a book title to search. Buttons below: reading now, library, settings.",
@@ -25,6 +25,17 @@ STRINGS: dict[str, str] = {
         "If you opened the page yourself, tick these permissions:\n<code>{scopes}</code>\n\n"
         "<i>The message with the key will be deleted from the chat.</i>"
     ),
+    # sign-in with OAuth
+    "login_prompt": (
+        "👋 This is a bot for <b>Hardcover.app</b>: search, shelves and lists right from Telegram.\n\n"
+        "Tap the button below and approve access on the site. The code there must match this one: <code>{code}</code>\n\n"
+        "Then come back here: I'll notice on my own that you're done. The code is valid for {minutes} min."
+    ),
+    "login_denied": "Access was not approved. If you change your mind: /login",
+    "login_expired": "The sign-in timed out. Try again: /login",
+    "login_unavailable": "Couldn't sign in with Hardcover. Try again a bit later: /login",
+    "btn_login": "🔑 Sign in with Hardcover",
+    "btn_use_key": "I have an API key",
     "token_empty": "The key is empty. Send it again.",
     "token_invalid": (
         "That key didn't work. Check that you copied all of it and that it hasn't expired, then send it again.\n"
@@ -40,8 +51,8 @@ STRINGS: dict[str, str] = {
         "Type a book title, an author or an ISBN to search.\n\n"
         "📖 Reading — books in progress\n"
         "📚 Library — shelves and lists\n"
-        "⚙️ More — language, Goodreads import, key, sign out\n\n"
-        "Commands: /library, /import, /language, /token, /logout"
+        "⚙️ More — language, Goodreads import, sign in and out\n\n"
+        "Commands: /library, /import, /language, /login, /logout"
     ),
     # reply keyboard + settings screen
     "btn_menu_reading": "📖 Reading",
@@ -54,11 +65,11 @@ STRINGS: dict[str, str] = {
     "more_title": "⚙️ <b>Settings</b>",
     "btn_more_language": "🌐 Language",
     "btn_more_import": "📥 Import from Goodreads",
-    "btn_more_token": "🔑 Update Hardcover key",
+    "btn_more_token": "🔑 Sign in again",
     "btn_more_logout": "🚪 Sign out",
     # search
     "search_usage": "Usage: /search &lt;book title&gt;",
-    "auth_required": "Please authorize first: /token",
+    "auth_required": "Please sign in first: /login",
     "search_error": "Search error: {e}",
     "no_books_found": "No books found.",
     "btn_prev": "← Back",

@@ -5,7 +5,7 @@ STRINGS: dict[str, str] = {
     "cmd_import": "Импорт из Goodreads CSV",
     "cmd_language": "Сменить язык",
     "cmd_help": "Список команд",
-    "cmd_token": "Авторизация через токен Hardcover",
+    "cmd_login": "Войти через Hardcover",
     "cmd_logout": "Выйти",
     # auth
     "already_authorized": "Ты уже авторизован. Напиши название книги — найду. Кнопки снизу: что читаю, библиотека, настройки.",
@@ -25,6 +25,17 @@ STRINGS: dict[str, str] = {
         "Если открывал страницу сам, отметь права:\n<code>{scopes}</code>\n\n"
         "<i>Сообщение с ключом будет удалено из чата.</i>"
     ),
+    # sign-in with OAuth
+    "login_prompt": (
+        "👋 Это бот для <b>Hardcover.app</b>: поиск книг, полки, списки — прямо из Telegram.\n\n"
+        "Нажми кнопку ниже и подтверди доступ на сайте. Код на странице должен совпадать с этим: <code>{code}</code>\n\n"
+        "Потом возвращайся сюда: я сам замечу, что всё готово. Код действует {minutes} мин."
+    ),
+    "login_denied": "Доступ не подтверждён. Если передумаешь — /login.",
+    "login_expired": "Время на вход вышло. Попробуй ещё раз: /login",
+    "login_unavailable": "Не получилось войти через Hardcover. Попробуй чуть позже: /login",
+    "btn_login": "🔑 Войти через Hardcover",
+    "btn_use_key": "У меня есть API-ключ",
     "token_empty": "Ключ пустой. Пришли его ещё раз.",
     "token_invalid": (
         "Ключ не подошёл. Проверь, что скопировал его целиком и что срок действия не истёк, и пришли ещё раз.\n"
@@ -41,8 +52,8 @@ STRINGS: dict[str, str] = {
         "Напиши название книги, автора или ISBN — найду.\n\n"
         "📖 Читаю — книги в процессе\n"
         "📚 Библиотека — полки и списки\n"
-        "⚙️ Ещё — язык, импорт из Goodreads, ключ, выход\n\n"
-        "Команды: /library, /import, /language, /token, /logout"
+        "⚙️ Ещё — язык, импорт из Goodreads, вход и выход\n\n"
+        "Команды: /library, /import, /language, /login, /logout"
     ),
     # reply keyboard + settings screen
     "btn_menu_reading": "📖 Читаю",
@@ -55,11 +66,11 @@ STRINGS: dict[str, str] = {
     "more_title": "⚙️ <b>Настройки</b>",
     "btn_more_language": "🌐 Язык",
     "btn_more_import": "📥 Импорт из Goodreads",
-    "btn_more_token": "🔑 Обновить ключ Hardcover",
+    "btn_more_token": "🔑 Войти заново",
     "btn_more_logout": "🚪 Выйти",
     # search
     "search_usage": "Использование: /search &lt;название книги&gt;",
-    "auth_required": "Сначала авторизуйтесь: /token",
+    "auth_required": "Сначала авторизуйтесь: /login",
     "search_error": "Ошибка поиска: {e}",
     "no_books_found": "Книги не найдены.",
     "btn_prev": "← Назад",

@@ -6,9 +6,8 @@ from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
 
 from api import HardcoverAPI
 from callbacks import MoreCallback
-from config import HARDCOVER_SCOPES
-from db import delete_token, get_token, set_nav_context
-from handlers.auth import AuthStates
+from db import set_nav_context
+from handlers.auth import begin_login, cancel_login
 from handlers.import_csv import ImportStates
 from handlers.language import language_keyboard
 from handlers.shelves import render_library, render_shelf
@@ -20,9 +19,9 @@ from keyboards import (
     MENU_SEARCH,
     menu_texts,
     more_keyboard,
-    token_keyboard,
 )
 from screen import show_screen
+from session import get_token, sign_out
 
 router = Router()
 
@@ -93,15 +92,14 @@ async def more_import(callback: CallbackQuery, state: FSMContext, lang: str):
 
 @router.callback_query(MoreCallback.filter(F.action == "token"))
 async def more_token(callback: CallbackQuery, state: FSMContext, lang: str):
-    await state.set_state(AuthStates.waiting_for_token)
-    text = get_text("token_prompt", lang, scopes=" ".join(HARDCOVER_SCOPES))
-    await callback.message.answer(text, reply_markup=token_keyboard(lang), disable_web_page_preview=True)
     await callback.answer()
+    await begin_login(callback.message, callback.from_user.id, state, lang)
 
 
 @router.callback_query(MoreCallback.filter(F.action == "logout"))
 async def more_logout(callback: CallbackQuery, state: FSMContext, lang: str):
     await state.clear()
-    await delete_token(callback.from_user.id)
+    cancel_login(callback.from_user.id)
+    await sign_out(callback.from_user.id)
     await callback.message.answer(get_text("logged_out", lang), reply_markup=ReplyKeyboardRemove())
     await callback.answer()

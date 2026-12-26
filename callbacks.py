@@ -65,3 +65,7 @@ class ProgressCallback(CallbackData, prefix="prog"):
 
     book_id: int
     delta: int
+
+
+class UseKeyCallback(CallbackData, prefix="use_key"):
+    """Sign in with a pasted API key instead of OAuth."""

@@ -13,9 +13,10 @@ from aiogram.types import (
 )
 
 from api import HardcoverAPI
-from db import get_nav_context, get_token, set_nav_context
+from db import get_nav_context, set_nav_context
 from i18n import get_text
 from screen import show_screen
+from session import get_token
 from views import PAGE_SIZE, book_url, build_book_list, dedup_names, row_from_search
 
 router = Router()

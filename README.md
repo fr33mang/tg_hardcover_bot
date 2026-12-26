@@ -37,7 +37,11 @@ The bot is available at [@hardcoverapp_bot](https://t.me/hardcoverapp_bot).
    ENCRYPTION_KEY=your_generated_key_here
    ```
 
-4. Get your Hardcover API token at [hardcover.app/account/api](https://hardcover.app/account/api)
+4. Register an app at [hardcover.app/account/developer-apps/new](https://hardcover.app/account/developer-apps/new) so users can sign in with OAuth:
+   - Application type: **Mobile, desktop, or CLI**, with **Device Authorization Grant** on
+   - Scopes: `read:me read:catalog read:library write:library read:lists write:lists`
+
+   Put its client id in `.env` as `HARDCOVER_OAUTH_CLIENT_ID`. Without it the bot asks each user for an API key instead.
 
 5. Run:
    ```bash
@@ -53,7 +57,8 @@ The bot is available at [@hardcoverapp_bot](https://t.me/hardcoverapp_bot).
 | `/import` | Import library from Goodreads CSV |
 | `/language` | Change the bot language |
 | `/help` | Show available commands |
-| `/token` | Authenticate with Hardcover |
+| `/login` | Sign in with Hardcover |
+| `/token` | Sign in with an API key instead |
 | `/logout` | Log out |
 
 You can also just send any text message to search.
@@ -101,3 +106,9 @@ Translations live in the `locales/` directory. Each language is a single Python 
 - [aiogram 3](https://docs.aiogram.dev/)
 - [Hardcover GraphQL API](https://hardcover.app/account/api)
 - SQLite (via aiosqlite)
+
+## Tests
+
+```bash
+uv run pytest
+```

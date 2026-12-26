@@ -35,9 +35,9 @@ from callbacks import (
     RateCallback,
     ShowListsCallback,
 )
-from db import get_token
 from i18n import get_text
 from screen import show_screen
+from session import get_token
 from views import book_url, dedup_names, progress_bar, total_pages
 
 router = Router()

@@ -1,8 +1,10 @@
 import json
+from dataclasses import dataclass
 
 import aiosqlite
 
 from config import DATABASE_PATH, FERNET
+from hardcover.oauth import OAuthToken
 from i18n import DEFAULT_LANG
 
 _lang_cache: dict[int, str] = {}
@@ -23,6 +25,8 @@ async def init_db():
             f"ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT '{DEFAULT_LANG}'",
             "ALTER TABLE users ADD COLUMN screen_message_id INTEGER",
             "ALTER TABLE users ADD COLUMN nav_context TEXT",
+            "ALTER TABLE users ADD COLUMN refresh_token TEXT",
+            "ALTER TABLE users ADD COLUMN token_expires_at INTEGER",
         ):
             try:
                 await db.execute(ddl)
@@ -31,29 +35,75 @@ async def init_db():
                 pass  # column already exists
 
 
-async def save_token(telegram_id: int, token: str, username: str | None = None, language: str = DEFAULT_LANG):
-    """Store the token; ``language`` only applies to a brand-new user (an existing choice is kept)."""
-    encrypted = FERNET.encrypt(token.encode()).decode()
+@dataclass(frozen=True)
+class Credentials:
+    access_token: str
+    refresh_token: str | None = None  # None for a pasted API key
+    expires_at: int | None = None
+
+
+def _encrypt(value: str | None) -> str | None:
+    return FERNET.encrypt(value.encode()).decode() if value else None
+
+
+def _decrypt(value: str | None) -> str | None:
+    return FERNET.decrypt(value.encode()).decode() if value else None
+
+
+async def save_token(
+    telegram_id: int,
+    token: str,
+    username: str | None = None,
+    language: str = DEFAULT_LANG,
+    refresh_token: str | None = None,
+    expires_at: int | None = None,
+):
+    """Store the credentials; ``language`` only applies to a brand-new user (an existing choice is kept)."""
     async with aiosqlite.connect(DATABASE_PATH) as db:
         await db.execute(
-            """INSERT INTO users (telegram_id, bearer_token, hardcover_username, language)
-               VALUES (?, ?, ?, ?)
+            """INSERT INTO users (telegram_id, bearer_token, refresh_token, token_expires_at,
+                                  hardcover_username, language)
+               VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT(telegram_id) DO UPDATE SET
                  bearer_token=excluded.bearer_token,
+                 refresh_token=excluded.refresh_token,
+                 token_expires_at=excluded.token_expires_at,
                  hardcover_username=excluded.hardcover_username""",
-            (telegram_id, encrypted, username, language),
+            (telegram_id, _encrypt(token), _encrypt(refresh_token), expires_at, username, language),
         )
         await db.commit()
     _lang_cache.pop(telegram_id, None)
 
 
-async def get_token(telegram_id: int) -> str | None:
+async def get_credentials(telegram_id: int) -> Credentials | None:
+    """The stored credentials as they are; use session.get_token to get a token that is still valid."""
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        async with db.execute("SELECT bearer_token FROM users WHERE telegram_id = ?", (telegram_id,)) as cursor:
+        async with db.execute(
+            "SELECT bearer_token, refresh_token, token_expires_at FROM users WHERE telegram_id = ?", (telegram_id,)
+        ) as cursor:
             row = await cursor.fetchone()
-            if not row:
-                return None
-            return FERNET.decrypt(row[0].encode()).decode()
+    if not row or not row[0]:
+        return None
+    return Credentials(_decrypt(row[0]), _decrypt(row[1]), row[2])
+
+
+async def update_oauth_token(telegram_id: int, token: OAuthToken) -> None:
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            "UPDATE users SET bearer_token = ?, refresh_token = ?, token_expires_at = ? WHERE telegram_id = ?",
+            (_encrypt(token.access_token), _encrypt(token.refresh_token), token.expires_at, telegram_id),
+        )
+        await db.commit()
+
+
+async def clear_credentials(telegram_id: int) -> None:
+    """Sign the user out but keep their settings (the language)."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            "UPDATE users SET bearer_token = '', refresh_token = NULL, token_expires_at = NULL WHERE telegram_id = ?",
+            (telegram_id,),
+        )
+        await db.commit()
 
 
 async def delete_token(telegram_id: int):

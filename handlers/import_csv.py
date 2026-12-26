@@ -10,8 +10,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Document, Message
 
 from api import HardcoverAPI
-from db import get_token
 from i18n import get_text
+from session import get_token
 
 router = Router()
 
