@@ -38,7 +38,7 @@ def test_approved(login):
     asyncio.run(scenario())
     text, kb = login.message.answer.call_args.args[0], login.message.answer.call_args.kwargs["reply_markup"]
     assert "ABCD-1234" in text and kb.inline_keyboard[0][0].url == DEVICE.verification_uri_complete
-    login.sign_in.assert_awaited_once_with(42, "at", "reader", "en", oauth=token)
+    login.sign_in.assert_awaited_once_with(42, token, "reader", "en")
     assert "@reader" in login.bot.send_message.call_args.args[1]
     login.prompt.delete.assert_awaited_once()
 
@@ -71,10 +71,3 @@ def test_second_login_replaces_the_first(login):
         auth.cancel_login(42)
 
     asyncio.run(scenario())
-
-
-def test_without_client_id_asks_for_a_key(login, monkeypatch):
-    monkeypatch.setattr(auth, "OAUTH", None)
-    asyncio.run(auth.begin_login(login.message, 42, login.state, "en", "start_welcome"))
-    login.state.set_state.assert_awaited_once_with(auth.AuthStates.waiting_for_token)
-    assert "API key" in login.message.answer.call_args.args[0]

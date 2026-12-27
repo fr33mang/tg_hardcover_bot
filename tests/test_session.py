@@ -42,7 +42,7 @@ def run(tmp_path, monkeypatch):
 
         async def main():
             await db.init_db()
-            await session.sign_in(USER, "at", "me", "en", OAuthToken("at", "rt", int(time.time()) + left))
+            await session.sign_in(USER, OAuthToken("at", "rt", int(time.time()) + left), "me", "en")
             return await scenario()
 
         return asyncio.run(main())
@@ -62,7 +62,7 @@ def test_concurrent_updates_spend_the_refresh_token_once(run):
 
     async def scenario():
         tokens = await asyncio.gather(*[session.get_token(USER) for _ in range(5)])
-        return tokens, await db.get_credentials(USER)
+        return tokens, await db.get_oauth_token(USER)
 
     tokens, creds = run(fake, scenario)
     assert tokens == ["at_new"] * 5
@@ -80,22 +80,10 @@ def test_dead_session_signs_out_but_keeps_language(run):
 @pytest.mark.parametrize("error", [OAuthUnavailable("503"), OAuthError("invalid_client")])
 def test_other_failures_keep_the_session(run, error):
     async def scenario():
-        return await session.get_token(USER), await db.get_credentials(USER)
+        return await session.get_token(USER), await db.get_oauth_token(USER)
 
     token, creds = run(FakeOAuth(error), scenario)
     assert token == "at" and creds.refresh_token == "rt"
-
-
-def test_api_key_never_refreshes_and_replaces_oauth(run):
-    fake = FakeOAuth()
-
-    async def scenario():
-        await session.sign_in(USER, "key", "me", "en")
-        return await session.get_token(USER), await db.get_credentials(USER)
-
-    token, creds = run(fake, scenario)
-    assert token == "key" and creds.refresh_token is None and creds.expires_at is None
-    assert fake.refreshed == []
 
 
 @pytest.mark.parametrize("error", [None, OAuthUnavailable("down")])
@@ -104,21 +92,26 @@ def test_sign_out_revokes_and_forgets(run, error):
 
     async def scenario():
         await session.sign_out(USER)
-        return await db.get_credentials(USER)
+        return await db.get_oauth_token(USER)
 
     assert run(fake, scenario) is None
     assert fake.revoked == ["rt"]
 
 
-def test_tokens_are_encrypted_and_old_db_migrates(run):
+def test_old_db_migrates_and_its_api_key_is_erased(run):
     old = sqlite3.connect(run.path)
     old.execute(
         "CREATE TABLE users (telegram_id INTEGER PRIMARY KEY, bearer_token TEXT NOT NULL DEFAULT '',"
-        " hardcover_username TEXT, created_at TEXT)"
+        " hardcover_username TEXT, created_at TEXT, language TEXT NOT NULL DEFAULT 'ru')"
     )
-    old.execute("INSERT INTO users (telegram_id, bearer_token) VALUES (7, ?)", (db._encrypt("legacy"),))
+    old.execute("INSERT INTO users (telegram_id, bearer_token, language) VALUES (7, 'old key', 'en')")
     old.commit()
 
-    assert run(FakeOAuth(), lambda: session.get_token(7)) == "legacy"
-    row = old.execute("SELECT bearer_token, refresh_token FROM users WHERE telegram_id = ?", (USER,)).fetchone()
-    assert "at" != row[0] and "rt" != row[1] and all(v.startswith("gAAAA") for v in row)
+    async def scenario():
+        await db.init_db()  # a restart must not touch live sessions
+        return await session.get_token(7), await db.get_language(7), await session.get_token(USER)
+
+    assert run(FakeOAuth(), scenario, left=WEEK) == (None, "en", "at")
+    assert old.execute("SELECT access_token FROM users WHERE telegram_id = 7").fetchone() == ("",)
+    stored = old.execute("SELECT access_token, refresh_token FROM users WHERE telegram_id = ?", (USER,)).fetchone()
+    assert all(v.startswith("gAAAA") for v in stored)  # encrypted at rest

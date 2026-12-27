@@ -90,8 +90,8 @@ async def more_import(callback: CallbackQuery, state: FSMContext, lang: str):
     await callback.answer()
 
 
-@router.callback_query(MoreCallback.filter(F.action == "token"))
-async def more_token(callback: CallbackQuery, state: FSMContext, lang: str):
+@router.callback_query(MoreCallback.filter(F.action == "login"))
+async def more_login(callback: CallbackQuery, state: FSMContext, lang: str):
     await callback.answer()
     await begin_login(callback.message, callback.from_user.id, state, lang)
 

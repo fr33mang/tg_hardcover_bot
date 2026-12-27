@@ -5,8 +5,7 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
-from callbacks import MoreCallback, UseKeyCallback
-from config import HARDCOVER_NEW_KEY_URL
+from callbacks import MoreCallback
 from i18n import SUPPORTED_LANGS, get_text
 
 MENU_READING = "btn_menu_reading"
@@ -28,27 +27,8 @@ def menu_texts(key: str) -> set[str]:
     return {get_text(key, lang) for lang in SUPPORTED_LANGS}
 
 
-def all_menu_texts() -> set[str]:
-    texts: set[str] = set()
-    for row in _LAYOUT:
-        for key in row:
-            texts |= menu_texts(key)
-    return texts
-
-
-def token_keyboard(lang: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text=get_text("btn_create_key", lang), url=HARDCOVER_NEW_KEY_URL)]]
-    )
-
-
 def login_keyboard(url: str, lang: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=get_text("btn_login", lang), url=url)],
-            [InlineKeyboardButton(text=get_text("btn_use_key", lang), callback_data=UseKeyCallback().pack())],
-        ]
-    )
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=get_text("btn_login", lang), url=url)]])
 
 
 def more_keyboard(lang: str) -> InlineKeyboardMarkup:
@@ -65,7 +45,7 @@ def more_keyboard(lang: str) -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(
-                text=get_text("btn_more_token", lang), callback_data=MoreCallback(action="token").pack()
+                text=get_text("btn_more_login", lang), callback_data=MoreCallback(action="login").pack()
             )
         ],
         [

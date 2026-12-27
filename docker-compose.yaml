@@ -5,7 +5,7 @@ services:
     environment:
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
-      - HARDCOVER_OAUTH_CLIENT_ID=${HARDCOVER_OAUTH_CLIENT_ID:-}
+      - HARDCOVER_OAUTH_CLIENT_ID=${HARDCOVER_OAUTH_CLIENT_ID}
       - DATABASE_PATH=/data/bot.db
     volumes:
       - ./data:/data

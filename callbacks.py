@@ -37,7 +37,7 @@ class BackCallback(CallbackData, prefix="back"):
 
 
 class MoreCallback(CallbackData, prefix="more"):
-    """An item on the settings screen: language | import | token | logout."""
+    """An item on the settings screen: language | import | login | logout."""
 
     action: str
 
@@ -65,7 +65,3 @@ class ProgressCallback(CallbackData, prefix="prog"):
 
     book_id: int
     delta: int
-
-
-class UseKeyCallback(CallbackData, prefix="use_key"):
-    """Sign in with a pasted API key instead of OAuth."""

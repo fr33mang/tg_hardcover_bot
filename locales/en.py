@@ -9,22 +9,6 @@ STRINGS: dict[str, str] = {
     "cmd_logout": "Log out",
     # auth
     "already_authorized": "You're already signed in. Type a book title to search. Buttons below: reading now, library, settings.",
-    "start_welcome": (
-        "👋 Hi! This is a bot for <b>Hardcover.app</b>: search, shelves and lists right from Telegram.\n\n"
-        "To get started you need a Hardcover API key:\n"
-        "1. Tap the button below — it opens the new-key form with the permissions the bot needs already checked.\n"
-        "2. Give the key a name, pick an expiry and create it.\n"
-        "   If you opened the page yourself, tick these permissions:\n<code>{scopes}</code>\n"
-        "3. Copy the key and <b>just send it here as a plain message</b>, no command needed.\n\n"
-        "<i>The message with the key will be deleted from the chat.</i>"
-    ),
-    "token_prompt": (
-        "Send your Hardcover API key <b>as a plain message</b> — just paste it into the chat.\n\n"
-        "Don't have one? Tap the button below: it opens the form with the right permissions already checked. "
-        "Name the key, pick an expiry, create and copy it.\n"
-        "If you opened the page yourself, tick these permissions:\n<code>{scopes}</code>\n\n"
-        "<i>The message with the key will be deleted from the chat.</i>"
-    ),
     # sign-in with OAuth
     "login_prompt": (
         "👋 This is a bot for <b>Hardcover.app</b>: search, shelves and lists right from Telegram.\n\n"
@@ -35,17 +19,10 @@ STRINGS: dict[str, str] = {
     "login_expired": "The sign-in timed out. Try again: /login",
     "login_unavailable": "Couldn't sign in with Hardcover. Try again a bit later: /login",
     "btn_login": "🔑 Sign in with Hardcover",
-    "btn_use_key": "I have an API key",
-    "token_empty": "The key is empty. Send it again.",
-    "token_invalid": (
-        "That key didn't work. Check that you copied all of it and that it hasn't expired, then send it again.\n"
-        "No key yet? Create one with the button below."
-    ),
     "auth_success": (
         "✅ Signed in as @{username}\n\n" "Type a book title to search. Buttons below: reading now, library, settings."
     ),
-    "auth_error": "Couldn't verify the key. Try again in a moment.",
-    "logged_out": "Signed out. The key was removed from the bot's database. /start to sign in again.",
+    "logged_out": "Signed out. Access revoked, your data was removed from the bot's database. /start to sign in again.",
     "help_authorized": (
         "📚 <b>Hardcover Bot</b>\n\n"
         "Type a book title, an author or an ISBN to search.\n\n"
@@ -59,13 +36,12 @@ STRINGS: dict[str, str] = {
     "btn_menu_library": "📚 Library",
     "btn_menu_search": "🔍 Search",
     "btn_menu_more": "⚙️ More",
-    "btn_create_key": "🔑 Create a key on Hardcover",
     "reading_empty": "📖 You're not reading anything right now.\n\nType a book title — I'll find it and offer to add it.",
     "search_prompt": "🔍 Type a book title, an author or an ISBN.",
     "more_title": "⚙️ <b>Settings</b>",
     "btn_more_language": "🌐 Language",
     "btn_more_import": "📥 Import from Goodreads",
-    "btn_more_token": "🔑 Sign in again",
+    "btn_more_login": "🔑 Sign in again",
     "btn_more_logout": "🚪 Sign out",
     # search
     "search_usage": "Usage: /search &lt;book title&gt;",
