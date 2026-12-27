@@ -161,25 +161,28 @@ async def _is_signed_in(user_id: int) -> bool:
 
 @router.message(Command("login"))
 async def cmd_login(message: Message, state: FSMContext, lang: str):
-    await begin_login(message, message.from_user.id, state, lang)
+    await greet_or_login(message, message.from_user.id, state, lang)
 
 
 @router.message(Command("start"))
 async def cmd_start(message: Message, state: FSMContext, lang: str):
-    await _greet(message, state, lang, "already_authorized")
+    await greet_or_login(message, message.from_user.id, state, lang)
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message, state: FSMContext, lang: str):
-    await _greet(message, state, lang, "help_authorized")
+    await greet_or_login(message, message.from_user.id, state, lang, "help_authorized")
 
 
-async def _greet(message: Message, state: FSMContext, lang: str, key: str) -> None:
+async def greet_or_login(
+    message: Message, user_id: int, state: FSMContext, lang: str, key: str = "already_authorized"
+) -> None:
+    """Start a sign-in only for those who need one; to switch accounts, sign out first."""
     await set_user_commands(message.bot, message.chat.id, lang)
-    if await _is_signed_in(message.from_user.id):
+    if await _is_signed_in(user_id):
         await message.answer(get_text(key, lang), reply_markup=main_keyboard(lang))
         return
-    await begin_login(message, message.from_user.id, state, lang)
+    await begin_login(message, user_id, state, lang)
 
 
 @router.message(Command("logout"))

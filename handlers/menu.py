@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery, Message
 
 from callbacks import MoreCallback
 from db import set_nav_context
-from handlers.auth import begin_login, log_out
+from handlers.auth import greet_or_login, log_out
 from handlers.import_csv import ImportStates
 from handlers.language import language_keyboard
 from handlers.shelves import render_library, render_shelf
@@ -94,7 +94,7 @@ async def more_import(callback: CallbackQuery, state: FSMContext, lang: str):
 @router.callback_query(MoreCallback.filter(F.action == "login"))
 async def more_login(callback: CallbackQuery, state: FSMContext, lang: str):
     await callback.answer()
-    await begin_login(callback.message, callback.from_user.id, state, lang)
+    await greet_or_login(callback.message, callback.from_user.id, state, lang)
 
 
 @router.callback_query(MoreCallback.filter(F.action == "logout"))

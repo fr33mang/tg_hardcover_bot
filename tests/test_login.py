@@ -308,10 +308,23 @@ def test_language_changed_during_sign_in_wins(play):
     play(scenario)
 
 
-def test_signing_in_again_ends_the_previous_session(play):
+@pytest.mark.parametrize("revoked", [False, True])
+@pytest.mark.parametrize("ask", [lambda w: w.say("/login"), lambda w: w.tap("more:login")], ids=["command", "button"])
+def test_login_starts_only_without_a_live_session(play, ask, revoked):
     async def scenario(w):
         await session.sign_in(USER, token(9), "reader", "en")
+        if revoked:
+            w.hc.dead.add("rt9")
+        await ask(w)
+        assert w.hc.started == revoked and ("CODE-1" if revoked else "already signed in") in w.last.text
+
+    play(scenario)
+
+
+def test_signing_in_again_ends_the_previous_session(play):
+    async def scenario(w):
         await w.say("/login")
+        await session.sign_in(USER, token(9), "reader", "en")
         w.hc.approve()
         await settle(w.hc)
         assert w.hc.revoked == ["rt9"] and await session.get_token(USER) == "at1"
@@ -423,8 +436,8 @@ def test_no_spent_prompt_after_the_greeting(play):
 
 def test_logout_during_the_greeting_still_ends_the_replaced_session(play):
     async def scenario(w):
-        await session.sign_in(USER, token(9), "reader", "en")
         await w.say("/login")
+        await session.sign_in(USER, token(9), "reader", "en")
         w.hc.revoke_gate = asyncio.Event()
         w.hc.approve()
         while await session.get_token(USER) != "at1":
