@@ -1,6 +1,6 @@
 # Hardcover Telegram Bot
 
-Telegram bot for [Hardcover.app](https://hardcover.app) — search books, manage your library and lists.
+Telegram bot for [Hardcover.app](https://hardcover.app) — search books, manage your library and lists, rate books and track reading progress.
 
 > **Disclaimer:** This is an unofficial bot and is not affiliated with or endorsed by Hardcover. It uses the [Hardcover public API](https://hardcover.app/account/api).
 
@@ -9,12 +9,15 @@ The bot is available at [@hardcoverapp_bot](https://t.me/hardcoverapp_bot).
 ## Features
 
 - **Search** — find books by title or ISBN, browse paginated results
-- **Book details** — cover, description, rating, reading status
+- **Book card** — cover, description, series; set the status, rate the book, add it to a list
+- **Reading progress** — add pages in one tap, or type a page number or a percentage
 - **Library** — view all 6 reading statuses with book counts
-- **Lists** — browse and manage your Hardcover lists
+- **Lists** — browse your Hardcover lists, add and remove books
 - **Goodreads import** — import your library from a Goodreads CSV export
 - **Inline mode** — search books from any chat via `@botname query`
-- **Encrypted storage** — Hardcover API tokens are encrypted at rest using Fernet (AES-128)
+- **Sign-in with Hardcover** — OAuth: approve access on the site, no API key to copy; `/logout` revokes it
+- **Encrypted storage** — OAuth tokens are encrypted at rest using Fernet (AES-128)
+- **Two languages** — English and Russian
 
 ## Setup
 
@@ -45,22 +48,35 @@ The bot is available at [@hardcoverapp_bot](https://t.me/hardcoverapp_bot).
 
 5. Run:
    ```bash
-   uv run python bot.py
+   ./dev.sh
    ```
+   It loads `.env`, keeps the database in `./data/bot.db`, and restarts the bot when the code changes.
+
+## Deployment
+
+```bash
+docker compose up -d --build
+```
+
+The database lives in `./data`, which is mounted into the container. Back it up together with `ENCRYPTION_KEY`: without the key the stored tokens cannot be read. Schema changes are applied at startup.
+
+Run a single instance per bot token: Telegram splits updates between pollers, and refresh tokens are single-use.
 
 ## Commands
 
 | Command | Description |
 |---|---|
+| `/start` | Sign in, or show the menu if you already are |
 | `/search <query>` | Search for books |
 | `/library` | View your library by reading status |
 | `/import` | Import library from Goodreads CSV |
 | `/language` | Change the bot language |
 | `/help` | Show available commands |
-| `/login` | Sign in with Hardcover |
-| `/logout` | Log out |
+| `/login` | Sign in with Hardcover; to switch accounts, `/logout` first |
+| `/logout` | Sign out, revoke access and delete your data from the bot |
+| `/cancel` | Cancel the current sign-in or input |
 
-You can also just send any text message to search.
+You can also just send any text message to search. The buttons below the chat open what you are reading, the library, search and settings. Signing in works only in a private chat with the bot.
 
 ## Adding a New Language
 
@@ -103,7 +119,7 @@ Translations live in the `locales/` directory. Each language is a single Python 
 
 - Python 3.12
 - [aiogram 3](https://docs.aiogram.dev/)
-- [Hardcover GraphQL API](https://hardcover.app/account/api)
+- [Hardcover GraphQL API](https://docs.hardcover.app/api/getting-started/) and [OAuth](https://docs.hardcover.app/api/oauth)
 - SQLite (via aiosqlite)
 
 ## Tests
@@ -111,3 +127,5 @@ Translations live in the `locales/` directory. Each language is a single Python 
 ```bash
 uv run pytest
 ```
+
+They fake Telegram and Hardcover, so they need neither tokens nor network. CI runs them together with the linters.
