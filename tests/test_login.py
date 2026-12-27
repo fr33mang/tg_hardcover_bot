@@ -24,6 +24,7 @@ import bot as bot_module
 import db
 import session
 from handlers import auth, import_csv
+from handlers.book import ProgressStates
 from hardcover.oauth import (
     DeviceAuthorization,
     OAuthError,
@@ -40,14 +41,22 @@ class FakeTelegram(BaseSession):
     def __init__(self):
         super().__init__()
         self.calls = []
+        self.ids = {}  # code -> ids of the prompts showing it
+        self.on_send = None  # runs while a message is on its way
 
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
         if isinstance(method, GetMe):
             return User(id=1, is_bot=True, first_name="bot", username="the_bot")
         if isinstance(method, SendMessage):
+            if self.on_send:
+                hook, self.on_send = self.on_send, None
+                await hook()
             chat = Chat(id=method.chat_id, type="private" if method.chat_id > 0 else "supergroup")
-            return Message(message_id=len(self.calls) + 1000, date=datetime.now(), chat=chat).as_(bot)
+            message_id = len(self.calls) + 1000
+            if "CODE-1" in method.text:
+                self.ids.setdefault("CODE-1", []).append(message_id)
+            return Message(message_id=message_id, date=datetime.now(), chat=chat).as_(bot)
         return True
 
     async def stream_content(self, *a, **k):
@@ -63,7 +72,10 @@ class FakeHardcover:
     def __init__(self):
         self.started, self.waits, self.revoked, self.dead = 0, {}, [], set()
         self.revoke_error = None
-        self.expired = set()  # access tokens rejected although their session is alive
+        self.revoke_gate = None
+        self.refreshes = 0
+        self.expired = set()  # access tokens to renew: rejected although their session is alive
+        self.rejected = set()  # the same, but a refresh fails with an outage
         self.profile_gate = None
         self.parked = {}  # background task -> "may it go on?"
 
@@ -82,6 +94,7 @@ class FakeHardcover:
         self.waits[f"CODE-{n}"].set_result(token(n))
 
     async def refresh(self, refresh_token):
+        self.refreshes += 1
         if refresh_token in self.dead:
             raise OAuthError("invalid_grant")
         if self.expired:
@@ -91,6 +104,8 @@ class FakeHardcover:
     async def revoke(self, refresh_token):
         if self.revoke_error:
             raise self.revoke_error
+        if self.revoke_gate:
+            await self.revoke_gate.wait()
         self.revoked.append(refresh_token)
 
     async def graphql(self, request):
@@ -98,7 +113,7 @@ class FakeHardcover:
             self.parked[asyncio.current_task()] = self.profile_gate.is_set
             await self.profile_gate.wait()
         bearer = request.headers["Authorization"].removeprefix("Bearer ")
-        if bearer in self.expired or bearer.replace("at", "rt") in self.dead:
+        if bearer in self.expired | self.rejected or bearer.replace("at", "rt") in self.dead:
             return httpx.Response(401, json={"error": "invalid_token"})
         if "search(" in json.loads(request.content)["query"]:
             return httpx.Response(200, json={"data": {"search": {"results": {"hits": [], "found": 0}}}})
@@ -161,7 +176,7 @@ async def settle(hc):
 @pytest.fixture
 def play(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DATABASE_PATH", str(tmp_path / "bot.db"))
-    for cache in (db._lang_cache, session._locks, session._retry_at, auth._locks, auth._pending):
+    for cache in (db._lang_cache, session._locks, session._retry_at, session._generation, auth._locks, auth._pending):
         cache.clear()
 
     def run(scenario):
@@ -353,6 +368,78 @@ def test_start_and_inline_after_access_was_revoked(play):
         await session.sign_in(USER, token(), "reader", "en")
         await w.say("/start")
         assert "CODE-1" in w.last.text
+
+    play(scenario)
+
+
+def test_outage_during_a_refresh_is_not_a_sign_out(play):
+    async def scenario(w):
+        await session.sign_in(USER, token(left=-1), "reader", "en")
+        w.hc.rejected.add("at1")
+        await w.say("dune")
+        assert "unavailable" in w.last.text and w.hc.refreshes == 1
+        await w.say("/start")
+        assert "already signed in" in w.last.text and w.hc.started == 0
+        assert await db.get_oauth_token(USER) is not None
+
+    play(scenario)
+
+
+def test_a_client_never_moves_to_another_account(play):
+    async def scenario(w):
+        await session.sign_in(USER, token(1), "reader", "en")
+        importing = await session.get_api(USER)
+        await session.sign_in(USER, token(2), "other", "en")
+        w.hc.dead.add("rt1")
+        with pytest.raises(api.Unauthorized):
+            await importing.get_me()
+        assert importing.token == "at1" and await session.get_token(USER) == "at2"
+
+    play(scenario)
+
+
+def test_no_spent_prompt_after_the_greeting(play):
+    async def scenario(w):
+        await w.say("/start")
+
+        async def approve_meanwhile():
+            w.hc.approve()
+            await settle(w.hc)
+
+        w.tg.on_send = approve_meanwhile
+        await w.say("/start")
+        prompts = [m for m in w.sent() if "CODE-1" in m.text]
+        assert len(prompts) == 2 and any("@reader" in m.text for m in w.sent())
+        assert {m.message_id for m in w.sent(DeleteMessage)} == set(w.tg.ids["CODE-1"])
+
+    play(scenario)
+
+
+def test_logout_during_the_greeting_still_ends_the_replaced_session(play):
+    async def scenario(w):
+        await session.sign_in(USER, token(9), "reader", "en")
+        await w.say("/login")
+        w.hc.revoke_gate = asyncio.Event()
+        w.hc.approve()
+        while await session.get_token(USER) != "at1":
+            await asyncio.sleep(0.001)
+        logout = asyncio.create_task(w.say("/logout"))
+        await asyncio.sleep(0.05)
+        w.hc.revoke_gate.set()
+        await logout
+        await asyncio.gather(*session._background)
+        assert set(w.hc.revoked) == {"rt1", "rt9"} and await session.get_token(USER) is None
+
+    play(scenario)
+
+
+def test_page_number_from_a_signed_out_user_is_answered(play):
+    async def scenario(w):
+        state = dispatcher.fsm.get_context(w.bot, USER, USER)
+        await state.set_state(ProgressStates.waiting_for_page)
+        await state.update_data(book_id=1, prompt_id=1)
+        await w.say("240")
+        assert "/login" in w.last.text
 
     play(scenario)
 

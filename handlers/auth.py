@@ -52,7 +52,11 @@ async def begin_login(message: Message, user_id: int, state: FSMContext, lang: s
         if login:
             # keep the code: the user may have approved it already and just not heard from us yet
             await _drop(login.prompt)
-            login.prompt = await _send_prompt(message, login.device, login.deadline, lang)
+            prompt = await _send_prompt(message, login.device, login.deadline, lang)
+            if _pending.get(user_id) is login:
+                login.prompt = prompt
+            else:  # finished while we were sending: this code is spent
+                await _drop(prompt)
             return
         try:
             device = await OAUTH.start_device()

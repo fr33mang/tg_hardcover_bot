@@ -1,4 +1,4 @@
-from api import Unauthorized
+from api import SESSION_ERRORS, Unauthorized
 from locales import en, ru
 
 SUPPORTED_LANGS: dict[str, dict[str, str]] = {
@@ -18,6 +18,8 @@ def error_text(e: Exception, lang: str, key: str = "error_generic") -> str:
     """What to tell the user about a failed Hardcover call."""
     if isinstance(e, Unauthorized):
         return get_text("auth_required", lang)
+    if isinstance(e, SESSION_ERRORS):  # the token could not be refreshed right now, the session is kept
+        return get_text("hardcover_unavailable", lang)
     return get_text(key, lang, e=e)
 
 

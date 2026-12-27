@@ -9,7 +9,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Document, Message
 
-from api import Unauthorized
+from api import SESSION_ERRORS, Unauthorized
 from handlers.auth import cancel_login
 from i18n import get_text
 from session import get_api
@@ -128,7 +128,7 @@ async def process_import_file(message: Message, state: FSMContext, lang: str):
             for isbn in filter(None, [row["isbn13"], row["isbn"]]):
                 try:
                     books = await api.search_books_by_isbn(isbn)
-                except Unauthorized:
+                except SESSION_ERRORS:
                     raise
                 except Exception:
                     pass
@@ -138,7 +138,7 @@ async def process_import_file(message: Message, state: FSMContext, lang: str):
             if not books:
                 try:
                     books = await api.search_books(title, limit=1)
-                except Unauthorized:
+                except SESSION_ERRORS:
                     raise
                 except Exception:
                     pass
@@ -153,7 +153,7 @@ async def process_import_file(message: Message, state: FSMContext, lang: str):
             try:
                 await api.add_or_update_book(book_id, status_id, rating)
                 ok += 1
-            except Unauthorized:
+            except SESSION_ERRORS:
                 raise
             except Exception as e:
                 if "already" in str(e).lower():
@@ -163,8 +163,9 @@ async def process_import_file(message: Message, state: FSMContext, lang: str):
                     failed_titles.append(title)
 
             await asyncio.sleep(1.1)
-    except Unauthorized:
-        await status_msg.edit_text(get_text("import_signed_out", lang, i=ok, total=total))
+    except SESSION_ERRORS as e:
+        key = "import_signed_out" if isinstance(e, Unauthorized) else "import_unavailable"
+        await status_msg.edit_text(get_text(key, lang, i=ok, total=total))
         return
 
     summary = get_text("import_done", lang, ok=ok, skipped=skipped, failed=failed)

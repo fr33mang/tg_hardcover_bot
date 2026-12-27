@@ -5,6 +5,7 @@ from datetime import date
 import httpx
 
 from config import HARDCOVER_API_URL
+from hardcover.oauth import OAuthError, OAuthUnavailable
 
 # Hardcover used to leave `contribution` empty for the main author and name only the others
 # ("Foreword", "Translator"...). Since autumn 2026 the main author is tagged "Author" explicitly.
@@ -13,6 +14,10 @@ _AUTHOR_ROLES = {"", "author"}
 
 class Unauthorized(Exception):
     """Hardcover rejected the token: it expired or the user revoked the bot's access."""
+
+
+# The session, not the request, is the problem: repeating the call or trying the next book is pointless.
+SESSION_ERRORS = (Unauthorized, OAuthError, OAuthUnavailable)
 
 
 def is_author(contribution: dict) -> bool:
@@ -48,7 +53,7 @@ def _first_series(book_series: list[dict] | None) -> dict | None:
 
 class HardcoverAPI:
     def __init__(self, token: str, renew_token: Callable[[str], Awaitable[str | None]] | None = None):
-        """``renew_token`` gets a token Hardcover rejected and returns a working one, or None."""
+        """``renew_token`` gets a token Hardcover rejected and returns a working one, or None if the session is over."""
         self.token = token
         self._renew_token = renew_token
 
@@ -143,7 +148,7 @@ class HardcoverAPI:
                     }
                 )
             return books
-        except Unauthorized:
+        except SESSION_ERRORS:
             raise
         except Exception:
             return []

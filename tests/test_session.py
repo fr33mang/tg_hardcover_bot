@@ -109,8 +109,9 @@ def test_expired_token_is_refreshed_despite_a_recent_failure(run):
 
 def test_rejected_token_is_renewed(run):
     async def scenario():
-        renewed = await session.renew_token(USER, "at")
-        return renewed, await session.renew_token(USER, "at")  # a second request that failed with the old one
+        gen = session._generation[USER]
+        renewed = await session.renew_token(USER, gen, "at")
+        return renewed, await session.renew_token(USER, gen, "at")  # a second request that failed with the old one
 
     fake = FakeOAuth()
     assert run(fake, scenario, left=WEEK) == ("at_new", "at_new")

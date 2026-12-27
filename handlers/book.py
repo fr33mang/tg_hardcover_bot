@@ -471,7 +471,10 @@ async def page_entered(message: Message, state: FSMContext, lang: str):
     await state.clear()
     book_id = data.get("book_id")
     api = await get_api(message.from_user.id)
-    if not api or not book_id:
+    if not api:
+        await message.answer(get_text("auth_required", lang))
+        return
+    if not book_id:
         return
     raw = message.text.strip()
     try:
