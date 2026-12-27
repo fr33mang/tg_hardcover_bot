@@ -1,13 +1,23 @@
 import json
+from collections.abc import Awaitable, Callable
 from datetime import date
 
 import httpx
 
 from config import HARDCOVER_API_URL
+from hardcover.oauth import OAuthError, OAuthUnavailable
 
 # Hardcover used to leave `contribution` empty for the main author and name only the others
 # ("Foreword", "Translator"...). Since autumn 2026 the main author is tagged "Author" explicitly.
 _AUTHOR_ROLES = {"", "author"}
+
+
+class Unauthorized(Exception):
+    """Hardcover rejected the token: it expired or the user revoked the bot's access."""
+
+
+# The session, not the request, is the problem: repeating the call or trying the next book is pointless.
+SESSION_ERRORS = (Unauthorized, OAuthError, OAuthUnavailable)
 
 
 def is_author(contribution: dict) -> bool:
@@ -42,20 +52,37 @@ def _first_series(book_series: list[dict] | None) -> dict | None:
 
 
 class HardcoverAPI:
-    def __init__(self, token: str):
+    def __init__(
+        self,
+        token: str,
+        renew_token: Callable[[str], Awaitable[str | None]] | None = None,
+        is_current: Callable[[], bool] = lambda: True,
+    ):
+        """``renew_token`` gets a token Hardcover rejected and returns a working one, or None if the session is over.
+
+        Once ``is_current`` says False nothing more is sent, even if Hardcover would still accept the token.
+        """
         self.token = token
-        self.headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        }
+        self._renew_token = renew_token
+        self._is_current = is_current
+
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
 
     async def execute_query(self, query: str, variables: dict | None = None) -> dict:
         async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(
-                HARDCOVER_API_URL,
-                headers=self.headers,
-                json={"query": query, "variables": variables or {}},
-            )
+            if not self._is_current():
+                raise Unauthorized()
+            payload = {"query": query, "variables": variables or {}}
+            sent = self.token  # a parallel request may replace self.token before this one is answered
+            response = await client.post(HARDCOVER_API_URL, headers=self._headers(), json=payload)
+            if response.status_code == 401 and self._renew_token:
+                token = await self._renew_token(sent)
+                if token:  # a 401 means nothing was executed, so mutations are safe to repeat
+                    self.token = token
+                    response = await client.post(HARDCOVER_API_URL, headers=self._headers(), json=payload)
+            if response.status_code == 401:
+                raise Unauthorized()
             response.raise_for_status()
             data = response.json()
             if "errors" in data:
@@ -133,6 +160,8 @@ class HardcoverAPI:
                     }
                 )
             return books
+        except SESSION_ERRORS:
+            raise
         except Exception:
             return []
 

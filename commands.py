@@ -12,7 +12,7 @@ from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefaul
 
 from i18n import DEFAULT_LANG, SUPPORTED_LANGS, get_text
 
-_COMMAND_KEYS = ["search", "library", "import", "language", "help", "token", "logout"]
+_COMMAND_KEYS = ["search", "library", "import", "language", "help", "login", "logout"]
 
 
 def commands_for(lang: str) -> list[BotCommand]:

@@ -35,9 +35,9 @@ from callbacks import (
     RateCallback,
     ShowListsCallback,
 )
-from db import get_token
-from i18n import get_text
+from i18n import error_text, get_text
 from screen import show_screen
+from session import get_api
 from views import book_url, dedup_names, progress_bar, total_pages
 
 router = Router()
@@ -301,11 +301,11 @@ async def _show_card(callback: CallbackQuery, api: HardcoverAPI, book_id: int, l
 
 
 async def _api_for(callback: CallbackQuery, lang: str) -> HardcoverAPI | None:
-    token = await get_token(callback.from_user.id)
-    if not token:
+    api = await get_api(callback.from_user.id)
+    if not api:
         await callback.answer(get_text("auth_required", lang), show_alert=True)
         return None
-    return HardcoverAPI(token)
+    return api
 
 
 @router.callback_query(BookDetailCallback.filter())
@@ -316,7 +316,7 @@ async def open_card(callback: CallbackQuery, callback_data: BookDetailCallback, 
     try:
         await _show_card(callback, api, callback_data.book_id, lang)
     except Exception as e:
-        await callback.answer(get_text("load_error", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang, "load_error"), show_alert=True)
         return
     await callback.answer()
 
@@ -334,7 +334,7 @@ async def switch_panel(callback: CallbackQuery, callback_data: CardPanelCallback
     try:
         await _show_card(callback, api, callback_data.book_id, lang, panel=callback_data.panel)
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     await callback.answer()
 
@@ -351,7 +351,7 @@ async def show_lists(callback: CallbackQuery, callback_data: ShowListsCallback, 
             return
         await _show_card(callback, api, callback_data.book_id, lang, panel="lists")
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     await callback.answer()
 
@@ -370,7 +370,7 @@ async def toggle_list(callback: CallbackQuery, callback_data: AddToListCallback,
             toast = get_text("added_to_list", lang)
         await _show_card(callback, api, callback_data.book_id, lang, panel="lists")
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     await callback.answer(toast)
 
@@ -386,7 +386,7 @@ async def set_status(callback: CallbackQuery, callback_data: AddBookCallback, la
         panel = "rate" if callback_data.status_id == STATUS_READ else "main"
         await _show_card(callback, api, callback_data.book_id, lang, panel=panel, after_read=panel == "rate")
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     await callback.answer(
         get_text("status_added", lang, label=get_text(f"status_{callback_data.status_id}_short", lang))
@@ -404,7 +404,7 @@ async def remove_from_shelf(callback: CallbackQuery, callback_data: DeleteBookCa
             await api.delete_user_book(user_book["id"])
         await _show_card(callback, api, callback_data.book_id, lang)
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     await callback.answer(get_text("book_deleted", lang))
 
@@ -424,7 +424,7 @@ async def rate(callback: CallbackQuery, callback_data: RateCallback, lang: str):
             await api.add_or_update_book(callback_data.book_id, STATUS_READ, rating)
         await _show_card(callback, api, callback_data.book_id, lang, panel="rate")
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     toast = get_text("rated_toast", lang, rating=_fmt_rating(rating)) if rating else get_text("rating_removed", lang)
     await callback.answer(toast)
@@ -452,7 +452,7 @@ async def add_pages(callback: CallbackQuery, callback_data: ProgressCallback, la
         _, pages = await _apply_progress(api, callback_data.book_id, _current_pages(user_book) + callback_data.delta)
         await _show_card(callback, api, callback_data.book_id, lang, panel="progress")
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     await callback.answer(get_text("progress_toast", lang, pages=pages))
 
@@ -470,10 +470,12 @@ async def page_entered(message: Message, state: FSMContext, lang: str):
     data = await state.get_data()
     await state.clear()
     book_id = data.get("book_id")
-    token = await get_token(message.from_user.id)
-    if not token or not book_id:
+    api = await get_api(message.from_user.id)
+    if not api:
+        await message.answer(get_text("auth_required", lang))
         return
-    api = HardcoverAPI(token)
+    if not book_id:
+        return
     raw = message.text.strip()
     try:
         await message.bot.delete_message(message.chat.id, data.get("prompt_id"))
@@ -491,7 +493,7 @@ async def page_entered(message: Message, state: FSMContext, lang: str):
         await _apply_progress(api, book_id, value)
         card = await render_card(api, book_id, lang, panel="progress")
     except Exception as e:
-        await message.answer(get_text("error_generic", lang, e=e))
+        await message.answer(error_text(e, lang))
         return
     if card:
         text, kb, cover = card
@@ -525,7 +527,7 @@ async def finished(callback: CallbackQuery, callback_data: ProgressCallback, lan
         await api.add_or_update_book(callback_data.book_id, STATUS_READ)
         await _show_card(callback, api, callback_data.book_id, lang, panel="rate", after_read=True)
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     await callback.answer(get_text("status_added", lang, label=get_text("status_3_short", lang)))
 

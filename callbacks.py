@@ -37,7 +37,7 @@ class BackCallback(CallbackData, prefix="back"):
 
 
 class MoreCallback(CallbackData, prefix="more"):
-    """An item on the settings screen: language | import | token | logout."""
+    """An item on the settings screen: language | import | login | logout."""
 
     action: str
 

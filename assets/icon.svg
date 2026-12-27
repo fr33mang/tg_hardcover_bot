@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5B5BF0"/><stop offset="1" stop-color="#2A1F7A"/></linearGradient>
+    <linearGradient id="l" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".8" stop-color="#F3F0FF"/><stop offset="1" stop-color="#CFC8F5"/></linearGradient>
+    <linearGradient id="r" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".8" stop-color="#F3F0FF"/><stop offset="1" stop-color="#CFC8F5"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- cover -->
+  <path d="M196 508 Q196 484 220 484 H804 Q828 484 828 508 V774 Q828 798 804 798 H556 Q512 826 468 798 H220 Q196 798 196 774 Z" fill="#FFB547"/>
+  <!-- pages -->
+  <path d="M512 528 C450 470 330 452 232 468 V748 C330 732 450 744 512 792 Z" fill="url(#l)"/>
+  <path d="M512 528 C574 470 694 452 792 468 V748 C694 732 574 744 512 792 Z" fill="url(#r)"/>
+  <g fill="none" stroke="#B9B1EA" stroke-width="16" stroke-linecap="round">
+    <path d="M282 540 C346 536 410 548 460 578"/><path d="M282 604 C346 600 410 612 460 642"/><path d="M282 668 C330 665 370 670 404 682"/>
+    <path d="M742 540 C678 536 614 548 564 578"/><path d="M742 604 C678 600 614 612 564 642"/><path d="M742 668 C694 665 654 670 620 682"/>
+  </g>
+  <!-- paper plane -->
+  <path d="M722 172 L332 312 L452 358 Z" fill="#FFFFFF"/>
+  <path d="M722 172 L452 358 L470 462 L528 390 Z" fill="#BDB4F2"/>
+  <path d="M722 172 L494 374 L614 428 Z" fill="#FFFFFF"/>
+</svg>

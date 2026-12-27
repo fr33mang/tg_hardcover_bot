@@ -9,9 +9,10 @@ from aiogram.types import (
 )
 
 from commands import set_user_commands
-from db import get_token, set_language
+from db import set_language
 from i18n import SUPPORTED_LANGS, get_text
 from keyboards import main_keyboard
+from session import get_token
 
 router = Router()
 

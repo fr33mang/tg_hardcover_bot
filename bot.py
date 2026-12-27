@@ -8,7 +8,17 @@ from aiogram.enums import ParseMode
 from commands import set_global_commands
 from config import TELEGRAM_BOT_TOKEN
 from db import init_db
-from handlers import auth, book, import_csv, language, menu, nav, search, shelves
+from handlers import (
+    auth,
+    book,
+    fallback,
+    import_csv,
+    language,
+    menu,
+    nav,
+    search,
+    shelves,
+)
 from middleware import LanguageMiddleware
 
 logging.basicConfig(level=logging.INFO)
@@ -33,13 +43,7 @@ async def setup_bot_info(bot: Bot) -> None:
     await bot.set_my_short_description(_SHORT_DESCRIPTION_RU, language_code="ru")
 
 
-async def main():
-    await init_db()
-
-    bot = Bot(
-        token=TELEGRAM_BOT_TOKEN,
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-    )
+def build_dispatcher() -> Dispatcher:
     dp = Dispatcher()
 
     dp.update.middleware(LanguageMiddleware())
@@ -52,6 +56,18 @@ async def main():
     dp.include_router(book.router)
     dp.include_router(import_csv.router)
     dp.include_router(search.router)
+    dp.include_router(fallback.router)
+    return dp
+
+
+async def main():
+    await init_db()
+
+    bot = Bot(
+        token=TELEGRAM_BOT_TOKEN,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    dp = build_dispatcher()
 
     await setup_bot_info(bot)
     await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
