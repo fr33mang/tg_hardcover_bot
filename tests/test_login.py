@@ -1,6 +1,7 @@
 """Sign-in and signed-out behaviour through the real dispatcher, with Telegram and Hardcover faked."""
 
 import asyncio
+import io
 import json
 import time
 from datetime import datetime
@@ -77,6 +78,8 @@ class FakeHardcover:
         self.expired = set()  # access tokens to renew: rejected although their session is alive
         self.rejected = set()  # the same, but a refresh fails with an outage
         self.profile_gate = None
+        self.on_query = None  # runs before a GraphQL request is answered
+        self.hits = []
         self.parked = {}  # background task -> "may it go on?"
 
     async def start_device(self):
@@ -112,11 +115,14 @@ class FakeHardcover:
         if self.profile_gate:
             self.parked[asyncio.current_task()] = self.profile_gate.is_set
             await self.profile_gate.wait()
+        query = json.loads(request.content)["query"]
+        if self.on_query:
+            await self.on_query(query)
         bearer = request.headers["Authorization"].removeprefix("Bearer ")
         if bearer in self.expired | self.rejected or bearer.replace("at", "rt") in self.dead:
             return httpx.Response(401, json={"error": "invalid_token"})
-        if "search(" in json.loads(request.content)["query"]:
-            return httpx.Response(200, json={"data": {"search": {"results": {"hits": [], "found": 0}}}})
+        if "search(" in query:
+            return httpx.Response(200, json={"data": {"search": {"results": {"hits": self.hits, "found": 0}}}})
         return httpx.Response(200, json={"data": {"me": [{"username": "reader", "id": 1}]}})
 
 
@@ -444,19 +450,43 @@ def test_page_number_from_a_signed_out_user_is_answered(play):
     play(scenario)
 
 
-@pytest.mark.parametrize("isbn", [b"", b"9780441013593"])
-def test_import_stops_when_access_is_revoked(play, isbn):
-    csv = (
-        b"Title,Author,ISBN,ISBN13,My Rating,Exclusive Shelf\nDune,Herbert,,"
-        + isbn
-        + b",5,read\nEmma,Austen,,,4,read\n"
-    )
+def test_parallel_requests_spend_one_refresh_token(play):
+    async def scenario(w):
+        await session.sign_in(USER, token(1), "reader", "en")
+        client = await session.get_api(USER)
+        w.hc.expired.add("at1")
+        requests = []
+
+        async def second_answer_comes_after_the_renewal(_query):
+            requests.append(1)
+            if len(requests) == 2:
+                while client.token == "at1":
+                    await asyncio.sleep(0.001)
+
+        w.hc.on_query = second_answer_comes_after_the_renewal
+        await asyncio.gather(client.get_me(), client.get_me())
+        assert w.hc.refreshes == 1 and client.token == "at2"
+
+    play(scenario)
+
+
+def test_import_from_the_menu_needs_a_sign_in(play):
+    async def scenario(w):
+        await w.tap("more:import")
+        assert w.last.text == "Please sign in first: /login"
+        assert await dispatcher.fsm.get_context(w.bot, USER, USER).get_state() is None
+
+    play(scenario)
+
+
+async def run_import(w, isbn=b""):
+    """Import two books; returns the last status text."""
+    csv = b"Title,Author,ISBN,ISBN13,My Rating,Exclusive Shelf\nDune,Herbert,,%s,5,read\nEmma,Austen,,,4,read\n" % isbn
+    texts = []
 
     class Status:
-        texts = []
-
         async def edit_text(self, text):
-            self.texts.append(text)
+            texts.append(text)
 
     class Upload:
         from_user = User(id=USER, is_bot=False, first_name="u")
@@ -467,18 +497,48 @@ def test_import_stops_when_access_is_revoked(play, isbn):
                 return type("F", (), {"file_path": "p"})
 
             async def download_file(_path):
-                import io
-
                 return io.BytesIO(csv)
 
         async def answer(self, *_a, **_k):
             return Status()
 
+    await import_csv.process_import_file(Upload(), dispatcher.fsm.get_context(w.bot, USER, USER), "en")
+    return texts[-1]
+
+
+@pytest.mark.parametrize("outage", [False, True])
+@pytest.mark.parametrize("breaks_at", ["isbn", "search", "add"])
+def test_import_stops_when_the_session_fails(play, breaks_at, outage):
     async def scenario(w):
         await session.sign_in(USER, token(), "reader", "en")
-        w.hc.dead.add("rt1")
-        state = dispatcher.fsm.get_context(w.bot, USER, USER)
-        await import_csv.process_import_file(Upload(), state, "en")
-        assert "Added 0 of 2" in Status.texts[-1]
+        w.hc.hits = [{"document": {"id": 1}}]
+        queries = []
+
+        async def fail(query):
+            queries.append(query)
+            step = "search" if "search(" in query else "isbn" if "editions(" in query else "add"
+            if step == breaks_at:
+                w.hc.rejected.add("at1") if outage else w.hc.dead.add("rt1")
+
+        w.hc.on_query = fail
+        text = await run_import(w, b"9780441013593" if breaks_at == "isbn" else b"")
+        assert ("unavailable" if outage else "session ended") in text and "Added 0 of 2" in text
+        assert len(queries) == (2 if breaks_at == "add" else 1)
+
+    play(scenario)
+
+
+def test_import_stops_at_logout_even_if_the_token_still_works(play):
+    async def scenario(w):
+        await session.sign_in(USER, token(), "reader", "en")
+        w.hc.hits, w.hc.revoke_error = [{"document": {"id": 1}}], OAuthUnavailable("down")
+        queries = []
+
+        async def log_out(query):
+            queries.append(query)
+            assert not await session.sign_out(USER)
+
+        w.hc.on_query = log_out
+        assert "session ended" in await run_import(w) and len(queries) == 1
 
     play(scenario)

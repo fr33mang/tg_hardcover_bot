@@ -82,6 +82,10 @@ async def more_language(callback: CallbackQuery, lang: str):
 
 @router.callback_query(MoreCallback.filter(F.action == "import"))
 async def more_import(callback: CallbackQuery, state: FSMContext, lang: str):
+    if not await get_api(callback.from_user.id):
+        await callback.message.answer(get_text("auth_required", lang))
+        await callback.answer()
+        return
     await state.set_state(ImportStates.waiting_for_file)
     await callback.message.answer(get_text("import_prompt", lang))
     await callback.answer()

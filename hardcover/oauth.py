@@ -4,6 +4,7 @@ Docs: https://docs.hardcover.app/api/oauth
 """
 
 import asyncio
+import logging
 import time
 from dataclasses import dataclass
 
@@ -72,13 +73,22 @@ class OAuthClient:
         )
 
     async def wait_for_device(self, device: DeviceAuthorization) -> OAuthToken:
-        """Poll until the user approves. Raises OAuthError when they deny or the code expires."""
+        """Poll until the user approves. Raises OAuthError when they deny or the code expires.
+
+        If cancelled just as the tokens are being issued, it revokes them: nobody else will ever know them.
+        """
         deadline = time.monotonic() + device.expires_in
         interval = device.interval
         while time.monotonic() + interval < deadline:
             await asyncio.sleep(interval)
+            poll = asyncio.create_task(
+                self._post(TOKEN_ENDPOINT, {"grant_type": DEVICE_GRANT, "device_code": device.device_code})
+            )
             try:
-                body = await self._post(TOKEN_ENDPOINT, {"grant_type": DEVICE_GRANT, "device_code": device.device_code})
+                body = await asyncio.shield(poll)
+            except asyncio.CancelledError:
+                await self._discard(poll)
+                raise
             except OAuthUnavailable:
                 interval += 5
             except OAuthError as e:
@@ -89,6 +99,16 @@ class OAuthClient:
             else:
                 return _token(body)
         raise OAuthError("expired_token")
+
+    async def _discard(self, poll: asyncio.Task) -> None:
+        try:
+            token = _token(await poll)
+        except (OAuthError, OAuthUnavailable):
+            return  # not approved: there is nothing to revoke
+        try:
+            await self.revoke(token.refresh_token)
+        except (OAuthError, OAuthUnavailable) as e:
+            logging.warning("Could not revoke the session of a cancelled sign-in: %s", e)
 
     async def refresh(self, refresh_token: str) -> OAuthToken:
         """Swap a refresh token for a new pair.

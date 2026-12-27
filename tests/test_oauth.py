@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from urllib.parse import parse_qsl
 
 import httpx
@@ -70,6 +71,34 @@ def test_polling_stops_when_denied(sleeps):
     with pytest.raises(OAuthError) as e:
         asyncio.run(client.wait_for_device(DEVICE))
     assert e.value.code == "access_denied" and len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    "answer, revoked", [((200, PAIR), ["hc_rt_1"]), ((400, {"error": "authorization_pending"}), [])]
+)
+def test_cancelling_while_tokens_are_issued_revokes_them(answer, revoked):
+    async def scenario():
+        asked, release, tokens = asyncio.Event(), asyncio.Event(), []
+
+        async def handler(request):
+            if str(request.url) == oauth.REVOKE_ENDPOINT:
+                tokens.append(dict(parse_qsl(request.content.decode()))["token"])
+                return httpx.Response(200, json={})
+            asked.set()
+            await release.wait()
+            return httpx.Response(answer[0], json=answer[1])
+
+        client = OAuthClient("cid", [], transport=httpx.MockTransport(handler))
+        waiting = asyncio.create_task(client.wait_for_device(replace(DEVICE, interval=0)))
+        await asked.wait()
+        waiting.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert tokens == revoked
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("answer", [(429, {}), (500, {}), httpx.ReadTimeout("slow")])

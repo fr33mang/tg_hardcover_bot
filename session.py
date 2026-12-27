@@ -28,25 +28,34 @@ _background: set[asyncio.Task] = set()  # asyncio keeps only weak references to 
 
 async def get_api(telegram_id: int) -> HardcoverAPI | None:
     """An API client acting as the user, or None if they have to sign in."""
-    generation = _generation[telegram_id]
-    token = await get_token(telegram_id)
-    return HardcoverAPI(token, renew_token=partial(renew_token, telegram_id, generation)) if token else None
+    async with _locks[telegram_id]:
+        token = await _current_token(telegram_id)
+        generation = _generation[telegram_id]
+    if not token:
+        return None
+    return HardcoverAPI(
+        token,
+        renew_token=partial(renew_token, telegram_id, generation),
+        is_current=lambda: generation == _generation[telegram_id],
+    )
 
 
 async def get_token(telegram_id: int) -> str | None:
     """A Bearer token for the API, or None if the user has to sign in."""
+    async with _locks[telegram_id]:
+        return await _current_token(telegram_id)
+
+
+async def _current_token(telegram_id: int) -> str | None:
+    """The stored token, refreshed if it is about to expire (call it under the user's lock)."""
     current = await db.get_oauth_token(telegram_id)
     if not current or not _needs_refresh(telegram_id, current):
         return current.access_token if current else None
-    async with _locks[telegram_id]:
-        current = await db.get_oauth_token(telegram_id)  # another update may have refreshed it meanwhile
-        if not current or not _needs_refresh(telegram_id, current):
-            return current.access_token if current else None
-        try:
-            token = await _refresh(telegram_id, current)
-        except (OAuthError, OAuthUnavailable):
-            return current.access_token
-        return token.access_token if token else None
+    try:
+        token = await _refresh(telegram_id, current)
+    except (OAuthError, OAuthUnavailable):
+        return current.access_token
+    return token.access_token if token else None
 
 
 async def renew_token(telegram_id: int, generation: int, rejected: str) -> str | None:
