@@ -39,7 +39,7 @@ The bot is available at [@hardcoverapp_bot](https://t.me/hardcoverapp_bot).
 
 4. Register an app at [hardcover.app/account/developer-apps/new](https://hardcover.app/account/developer-apps/new) so users can sign in with OAuth:
    - Application type: **Mobile, desktop, or CLI**, with **Device Authorization Grant** on
-   - Scopes: `read:me read:catalog read:library write:library read:lists write:lists`
+   - Scopes: `read:me:content read:catalog read:library write:library read:lists write:lists`
 
    Put its client id in `.env` as `HARDCOVER_OAUTH_CLIENT_ID`. Without it the bot asks each user for an API key instead.
 
