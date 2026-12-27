@@ -65,6 +65,7 @@ class FakeHardcover:
         self.revoke_error = None
         self.expired = set()  # access tokens rejected although their session is alive
         self.profile_gate = None
+        self.parked = {}  # background task -> "may it go on?"
 
     async def start_device(self):
         self.started += 1
@@ -73,7 +74,9 @@ class FakeHardcover:
         return DeviceAuthorization(code, code, "https://hc/link", f"https://hc/link?{code}", 900, 5)
 
     async def wait_for_device(self, device):
-        return await self.waits[device.user_code]
+        future = self.waits[device.user_code]
+        self.parked[asyncio.current_task()] = future.done
+        return await future
 
     def approve(self, n=1):
         self.waits[f"CODE-{n}"].set_result(token(n))
@@ -92,6 +95,7 @@ class FakeHardcover:
 
     async def graphql(self, request):
         if self.profile_gate:
+            self.parked[asyncio.current_task()] = self.profile_gate.is_set
             await self.profile_gate.wait()
         bearer = request.headers["Authorization"].removeprefix("Bearer ")
         if bearer in self.expired or bearer.replace("at", "rt") in self.dead:
@@ -114,7 +118,7 @@ class World:
     async def _feed(self, **event):
         self.n += 1
         await dispatcher.feed_update(self.bot, Update(update_id=self.n, **event))
-        await settle()
+        await settle(self.hc)
 
     async def say(self, text, chat=USER, lang="en"):
         chat = Chat(id=chat, type="private" if chat > 0 else "supergroup")
@@ -142,9 +146,16 @@ class World:
         return self.sent()[-1]
 
 
-async def settle():
-    for _ in range(10):
-        await asyncio.sleep(0.005)
+async def settle(hc):
+    """Let background sign-ins run until each is finished or waits for the scenario to act."""
+
+    def busy():
+        logins = [t for t in asyncio.all_tasks() if t.get_coro().__name__ == "_finish_login"]
+        return any(hc.parked.get(t, lambda: True)() for t in logins)
+
+    async with asyncio.timeout(10):
+        while busy():
+            await asyncio.sleep(0.001)
 
 
 @pytest.fixture
@@ -184,7 +195,7 @@ def test_sign_in(play):
         assert "CODE-1" in prompt.text and prompt.protect_content
         assert prompt.reply_markup.inline_keyboard[0][0].url == "https://hc/link?CODE-1"
         w.hc.approve()
-        await settle()
+        await settle(w.hc)
         assert "@reader" in w.last.text and await session.get_token(USER) == "at1"
         assert not auth._pending and w.sent(DeleteMessage)
 
@@ -196,7 +207,7 @@ def test_sign_in_refused(play, code, words):
     async def scenario(w):
         await w.say("/login")
         w.hc.waits["CODE-1"].set_exception(OAuthError(code))
-        await settle()
+        await settle(w.hc)
         assert words in w.last.text and await session.get_token(USER) is None and not auth._pending
 
     play(scenario)
@@ -219,7 +230,7 @@ def test_asking_again_keeps_the_same_code(play):
         assert w.hc.started == 1 and "CODE-1" in w.last.text
         assert len(w.sent(DeleteMessage)) == 2  # older prompts are gone
         w.hc.approve()
-        await settle()
+        await settle(w.hc)
         assert await session.get_token(USER) == "at1"
 
     play(scenario)
@@ -230,10 +241,10 @@ def test_start_while_the_sign_in_is_finishing(play):
         await w.say("/start")
         w.hc.profile_gate = asyncio.Event()
         w.hc.approve()
-        await settle()
+        await settle(w.hc)
         await w.say("/start")
         w.hc.profile_gate.set()
-        await settle()
+        await settle(w.hc)
         assert w.hc.started == 1 and await session.get_token(USER) == "at1" and "@reader" in w.last.text
 
     play(scenario)
@@ -244,10 +255,10 @@ def test_logout_while_the_sign_in_is_finishing(play):
         await w.say("/start")
         w.hc.profile_gate = asyncio.Event()
         w.hc.approve()
-        await settle()
+        await settle(w.hc)
         await w.say("/logout")
         w.hc.profile_gate.set()
-        await settle()
+        await settle(w.hc)
         assert w.hc.revoked == ["rt1"] and await session.get_token(USER) is None
         assert "Signed out" in w.last.text
 
@@ -270,7 +281,7 @@ def test_language_changed_during_sign_in_wins(play):
         await w.say("/start", lang="es")
         await w.tap("lang:en", lang="es")
         w.hc.approve()
-        await settle()
+        await settle(w.hc)
         assert "Signed in as" in w.last.text and await db.get_language(USER) == "en"
 
     play(scenario)
@@ -281,7 +292,7 @@ def test_signing_in_again_ends_the_previous_session(play):
         await session.sign_in(USER, token(9), "reader", "en")
         await w.say("/login")
         w.hc.approve()
-        await settle()
+        await settle(w.hc)
         assert w.hc.revoked == ["rt9"] and await session.get_token(USER) == "at1"
 
     play(scenario)
