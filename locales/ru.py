@@ -54,7 +54,7 @@ STRINGS: dict[str, str] = {
     "more_title": "⚙️ <b>Настройки</b>",
     "btn_more_language": "🌐 Язык",
     "btn_more_import": "📥 Импорт из Goodreads",
-    "btn_more_login": "🔑 Войти заново",
+    "btn_more_login": "🔑 Войти",
     "btn_more_logout": "🚪 Выйти",
     # search
     "search_usage": "Использование: /search &lt;название книги&gt;",
