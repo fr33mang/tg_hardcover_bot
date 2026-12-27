@@ -9,9 +9,10 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Document, Message
 
-from api import HardcoverAPI
+from api import Unauthorized
+from handlers.auth import cancel_login
 from i18n import get_text
-from session import get_token
+from session import get_api
 
 router = Router()
 
@@ -60,7 +61,7 @@ def _parse_csv(content: bytes) -> list[dict]:
 async def cmd_cancel(message: Message, state: FSMContext, lang: str):
     current = await state.get_state()
     await state.clear()
-    if current:
+    if await cancel_login(message.from_user.id) or current:
         await message.answer(get_text("cancelled", lang))
     else:
         await message.answer(get_text("nothing_to_cancel", lang))
@@ -68,8 +69,8 @@ async def cmd_cancel(message: Message, state: FSMContext, lang: str):
 
 @router.message(Command("import"))
 async def cmd_import(message: Message, state: FSMContext, lang: str):
-    token = await get_token(message.from_user.id)
-    if not token:
+    api = await get_api(message.from_user.id)
+    if not api:
         await message.answer(get_text("auth_required", lang))
         return
     await state.set_state(ImportStates.waiting_for_file)
@@ -86,8 +87,8 @@ async def process_import_file(message: Message, state: FSMContext, lang: str):
 
     await state.clear()
 
-    token = await get_token(message.from_user.id)
-    if not token:
+    api = await get_api(message.from_user.id)
+    if not api:
         await message.answer(get_text("auth_required", lang))
         return
 
@@ -102,60 +103,69 @@ async def process_import_file(message: Message, state: FSMContext, lang: str):
     total = len(rows)
     await status_msg.edit_text(get_text("import_found", lang, total=total))
 
-    api = HardcoverAPI(token)
     ok = 0
     skipped = 0
     failed = 0
     failed_titles = []
 
-    for i, row in enumerate(rows):
-        title = row["title"]
-        shelf = row["shelf"]
-        status_id = GOODREADS_STATUS_MAP.get(shelf, 3)
-        rating = row["rating"]
+    try:
+        for i, row in enumerate(rows):
+            title = row["title"]
+            shelf = row["shelf"]
+            status_id = GOODREADS_STATUS_MAP.get(shelf, 3)
+            rating = row["rating"]
 
-        if i % 10 == 0:
-            try:
-                await status_msg.edit_text(
-                    get_text("import_progress", lang, i=i, total=total, ok=ok, skipped=skipped, failed=failed)
-                )
-            except Exception:
-                pass
+            if i % 10 == 0:
+                try:
+                    await status_msg.edit_text(
+                        get_text("import_progress", lang, i=i, total=total, ok=ok, skipped=skipped, failed=failed)
+                    )
+                except Exception:
+                    pass
 
-        books = []
+            books = []
 
-        for isbn in filter(None, [row["isbn13"], row["isbn"]]):
-            try:
-                books = await api.search_books_by_isbn(isbn)
-            except Exception:
-                pass
-            if books:
-                break
+            for isbn in filter(None, [row["isbn13"], row["isbn"]]):
+                try:
+                    books = await api.search_books_by_isbn(isbn)
+                except Unauthorized:
+                    raise
+                except Exception:
+                    pass
+                if books:
+                    break
 
-        if not books:
-            try:
-                books = await api.search_books(title, limit=1)
-            except Exception:
-                pass
+            if not books:
+                try:
+                    books = await api.search_books(title, limit=1)
+                except Unauthorized:
+                    raise
+                except Exception:
+                    pass
 
-        if not books:
-            failed += 1
-            failed_titles.append(title)
-            await asyncio.sleep(0.5)
-            continue
-
-        book_id = books[0]["id"]
-        try:
-            await api.add_or_update_book(book_id, status_id, rating)
-            ok += 1
-        except Exception as e:
-            if "already" in str(e).lower():
-                skipped += 1
-            else:
+            if not books:
                 failed += 1
                 failed_titles.append(title)
+                await asyncio.sleep(0.5)
+                continue
 
-        await asyncio.sleep(1.1)
+            book_id = books[0]["id"]
+            try:
+                await api.add_or_update_book(book_id, status_id, rating)
+                ok += 1
+            except Unauthorized:
+                raise
+            except Exception as e:
+                if "already" in str(e).lower():
+                    skipped += 1
+                else:
+                    failed += 1
+                    failed_titles.append(title)
+
+            await asyncio.sleep(1.1)
+    except Unauthorized:
+        await status_msg.edit_text(get_text("import_signed_out", lang, i=ok, total=total))
+        return
 
     summary = get_text("import_done", lang, ok=ok, skipped=skipped, failed=failed)
     if failed_titles:

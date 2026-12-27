@@ -1,73 +1,386 @@
-"""The /login handler flow with Telegram and Hardcover faked."""
+"""Sign-in and signed-out behaviour through the real dispatcher, with Telegram and Hardcover faked."""
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
+import json
+import time
+from datetime import datetime
 
+import httpx
 import pytest
+from aiogram import Bot
+from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.base import BaseSession
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    AnswerInlineQuery,
+    DeleteMessage,
+    GetMe,
+    SendMessage,
+)
+from aiogram.types import CallbackQuery, Chat, InlineQuery, Message, Update, User
 
-from handlers import auth
-from hardcover.oauth import DeviceAuthorization, OAuthError, OAuthToken
+import api
+import bot as bot_module
+import db
+import session
+from handlers import auth, import_csv
+from hardcover.oauth import (
+    DeviceAuthorization,
+    OAuthError,
+    OAuthToken,
+    OAuthUnavailable,
+)
 
-DEVICE = DeviceAuthorization("dc", "ABCD-1234", "https://hardcover.app/link", "https://hardcover.app/link?c=1", 900, 5)
+USER, GROUP = 42, -100
+WEEK = 7 * 24 * 3600
+dispatcher = bot_module.build_dispatcher()
+
+
+class FakeTelegram(BaseSession):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    async def make_request(self, bot, method, timeout=None):
+        self.calls.append(method)
+        if isinstance(method, GetMe):
+            return User(id=1, is_bot=True, first_name="bot", username="the_bot")
+        if isinstance(method, SendMessage):
+            chat = Chat(id=method.chat_id, type="private" if method.chat_id > 0 else "supergroup")
+            return Message(message_id=len(self.calls) + 1000, date=datetime.now(), chat=chat).as_(bot)
+        return True
+
+    async def stream_content(self, *a, **k):
+        yield b""
+
+    async def close(self):
+        pass
+
+
+class FakeHardcover:
+    """OAuth endpoints plus the GraphQL API; `dead` holds the refresh tokens of revoked sessions."""
+
+    def __init__(self):
+        self.started, self.waits, self.revoked, self.dead = 0, {}, [], set()
+        self.revoke_error = None
+        self.expired = set()  # access tokens rejected although their session is alive
+        self.profile_gate = None
+
+    async def start_device(self):
+        self.started += 1
+        code = f"CODE-{self.started}"
+        self.waits[code] = asyncio.get_running_loop().create_future()
+        return DeviceAuthorization(code, code, "https://hc/link", f"https://hc/link?{code}", 900, 5)
+
+    async def wait_for_device(self, device):
+        return await self.waits[device.user_code]
+
+    def approve(self, n=1):
+        self.waits[f"CODE-{n}"].set_result(token(n))
+
+    async def refresh(self, refresh_token):
+        if refresh_token in self.dead:
+            raise OAuthError("invalid_grant")
+        if self.expired:
+            return token(2)
+        raise OAuthUnavailable("503")
+
+    async def revoke(self, refresh_token):
+        if self.revoke_error:
+            raise self.revoke_error
+        self.revoked.append(refresh_token)
+
+    async def graphql(self, request):
+        if self.profile_gate:
+            await self.profile_gate.wait()
+        bearer = request.headers["Authorization"].removeprefix("Bearer ")
+        if bearer in self.expired or bearer.replace("at", "rt") in self.dead:
+            return httpx.Response(401, json={"error": "invalid_token"})
+        if "search(" in json.loads(request.content)["query"]:
+            return httpx.Response(200, json={"data": {"search": {"results": {"hits": [], "found": 0}}}})
+        return httpx.Response(200, json={"data": {"me": [{"username": "reader", "id": 1}]}})
+
+
+def token(n=1, left=WEEK):
+    return OAuthToken(f"at{n}", f"rt{n}", int(time.time()) + left)
+
+
+class World:
+    def __init__(self, hardcover):
+        self.hc, self.tg = hardcover, FakeTelegram()
+        self.bot = Bot("1:test", session=self.tg, default=DefaultBotProperties(parse_mode="HTML"))
+        self.n = 0
+
+    async def _feed(self, **event):
+        self.n += 1
+        await dispatcher.feed_update(self.bot, Update(update_id=self.n, **event))
+        await settle()
+
+    async def say(self, text, chat=USER, lang="en"):
+        chat = Chat(id=chat, type="private" if chat > 0 else "supergroup")
+        user = User(id=USER, is_bot=False, first_name="u", language_code=lang)
+        await self._feed(
+            message=Message(message_id=self.n + 1, date=datetime.now(), chat=chat, from_user=user, text=text)
+        )
+
+    async def tap(self, data, lang="en"):
+        user = User(id=USER, is_bot=False, first_name="u", language_code=lang)
+        msg = Message(message_id=5, date=datetime.now(), chat=Chat(id=USER, type="private"))
+        await self._feed(
+            callback_query=CallbackQuery(id="1", from_user=user, chat_instance="c", data=data, message=msg)
+        )
+
+    async def inline(self, query):
+        user = User(id=USER, is_bot=False, first_name="u", language_code="en")
+        await self._feed(inline_query=InlineQuery(id="1", from_user=user, query=query, offset=""))
+
+    def sent(self, kind=SendMessage):
+        return [c for c in self.tg.calls if isinstance(c, kind)]
+
+    @property
+    def last(self):
+        return self.sent()[-1]
+
+
+async def settle():
+    for _ in range(10):
+        await asyncio.sleep(0.005)
 
 
 @pytest.fixture
-def login(monkeypatch):
-    bot = AsyncMock()
-    prompt = SimpleNamespace(chat=SimpleNamespace(id=1), delete=AsyncMock())
-    message = SimpleNamespace(bot=bot, answer=AsyncMock(return_value=prompt))
-    env = SimpleNamespace(bot=bot, prompt=prompt, message=message, sign_in=AsyncMock(), state=AsyncMock())
-    env.oauth = SimpleNamespace(start_device=AsyncMock(return_value=DEVICE), wait_for_device=AsyncMock())
-    monkeypatch.setattr(auth, "OAUTH", env.oauth)
-    monkeypatch.setattr(auth, "sign_in", env.sign_in)
-    monkeypatch.setattr(auth, "set_user_commands", AsyncMock())
-    monkeypatch.setattr(auth.HardcoverAPI, "get_me", AsyncMock(return_value={"username": "reader"}))
-    auth._pending.clear()
-    return env
+def play(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DATABASE_PATH", str(tmp_path / "bot.db"))
+    for cache in (db._lang_cache, session._locks, session._retry_at, auth._locks, auth._pending):
+        cache.clear()
+
+    def run(scenario):
+        hc = FakeHardcover()
+        monkeypatch.setattr(auth, "OAUTH", hc)
+        monkeypatch.setattr(session, "OAUTH", hc)
+        real = httpx.AsyncClient
+        monkeypatch.setattr(api.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(hc.graphql), **k))
+
+        async def main():
+            await db.init_db()
+            await dispatcher.storage.close()
+            world = World(hc)
+            await world_reset(world)
+            await scenario(world)
+
+        asyncio.run(main())
+        monkeypatch.setattr(api.httpx, "AsyncClient", real)
+
+    return run
 
 
-def test_approved(login):
-    token = OAuthToken("at", "rt", 1)
-    login.oauth.wait_for_device.return_value = token
-
-    async def scenario():
-        await auth.begin_login(login.message, 42, login.state, "en")
-        await auth._pending[42]
-
-    asyncio.run(scenario())
-    text, kb = login.message.answer.call_args.args[0], login.message.answer.call_args.kwargs["reply_markup"]
-    assert "ABCD-1234" in text and kb.inline_keyboard[0][0].url == DEVICE.verification_uri_complete
-    login.sign_in.assert_awaited_once_with(42, token, "reader", "en")
-    assert "@reader" in login.bot.send_message.call_args.args[1]
-    login.prompt.delete.assert_awaited_once()
+async def world_reset(world):
+    await dispatcher.fsm.get_context(world.bot, USER, USER).clear()
 
 
-def test_denied(login):
-    login.oauth.wait_for_device.side_effect = OAuthError("access_denied")
+def test_sign_in(play):
+    async def scenario(w):
+        await w.say("/start")
+        prompt = w.last
+        assert "CODE-1" in prompt.text and prompt.protect_content
+        assert prompt.reply_markup.inline_keyboard[0][0].url == "https://hc/link?CODE-1"
+        w.hc.approve()
+        await settle()
+        assert "@reader" in w.last.text and await session.get_token(USER) == "at1"
+        assert not auth._pending and w.sent(DeleteMessage)
 
-    async def scenario():
-        await auth.begin_login(login.message, 42, login.state, "en")
-        await auth._pending[42]
-
-    asyncio.run(scenario())
-    login.sign_in.assert_not_awaited()
-    assert "not approved" in login.bot.send_message.call_args.args[1]
+    play(scenario)
 
 
-def test_second_login_replaces_the_first(login):
-    async def forever(_):
-        await asyncio.sleep(3600)
+@pytest.mark.parametrize("code, words", [("access_denied", "not approved"), ("expired_token", "timed out")])
+def test_sign_in_refused(play, code, words):
+    async def scenario(w):
+        await w.say("/login")
+        w.hc.waits["CODE-1"].set_exception(OAuthError(code))
+        await settle()
+        assert words in w.last.text and await session.get_token(USER) is None and not auth._pending
 
-    login.oauth.wait_for_device.side_effect = forever
+    play(scenario)
 
-    async def scenario():
-        await auth.begin_login(login.message, 42, login.state, "en")
-        first = auth._pending[42]
-        await asyncio.sleep(0)
-        await auth.begin_login(login.message, 42, login.state, "en")
-        await asyncio.sleep(0.01)
-        assert first.cancelled() and auth._pending[42] is not first
-        auth.cancel_login(42)
 
-    asyncio.run(scenario())
+@pytest.mark.parametrize("command", ["/login", "/start", "/help"])
+def test_no_sign_in_from_a_group(play, command):
+    async def scenario(w):
+        await w.say(command, chat=GROUP)
+        assert w.hc.started == 0 and "private chat" in w.last.text
+        assert w.last.reply_markup.inline_keyboard[0][0].url == "https://t.me/the_bot?start=login"
+
+    play(scenario)
+
+
+def test_asking_again_keeps_the_same_code(play):
+    async def scenario(w):
+        await asyncio.gather(w.say("/start"), w.say("/start"))
+        await w.say("/login")
+        assert w.hc.started == 1 and "CODE-1" in w.last.text
+        assert len(w.sent(DeleteMessage)) == 2  # older prompts are gone
+        w.hc.approve()
+        await settle()
+        assert await session.get_token(USER) == "at1"
+
+    play(scenario)
+
+
+def test_start_while_the_sign_in_is_finishing(play):
+    async def scenario(w):
+        await w.say("/start")
+        w.hc.profile_gate = asyncio.Event()
+        w.hc.approve()
+        await settle()
+        await w.say("/start")
+        w.hc.profile_gate.set()
+        await settle()
+        assert w.hc.started == 1 and await session.get_token(USER) == "at1" and "@reader" in w.last.text
+
+    play(scenario)
+
+
+def test_logout_while_the_sign_in_is_finishing(play):
+    async def scenario(w):
+        await w.say("/start")
+        w.hc.profile_gate = asyncio.Event()
+        w.hc.approve()
+        await settle()
+        await w.say("/logout")
+        w.hc.profile_gate.set()
+        await settle()
+        assert w.hc.revoked == ["rt1"] and await session.get_token(USER) is None
+        assert "Signed out" in w.last.text
+
+    play(scenario)
+
+
+def test_cancel_stops_a_pending_sign_in(play):
+    async def scenario(w):
+        await w.say("/login")
+        await w.say("/cancel")
+        assert w.last.text == "Cancelled." and not auth._pending
+        await w.say("/cancel")
+        assert "othing" in w.last.text or "o active" in w.last.text
+
+    play(scenario)
+
+
+def test_language_changed_during_sign_in_wins(play):
+    async def scenario(w):
+        await w.say("/start", lang="es")
+        await w.tap("lang:en", lang="es")
+        w.hc.approve()
+        await settle()
+        assert "Signed in as" in w.last.text and await db.get_language(USER) == "en"
+
+    play(scenario)
+
+
+def test_signing_in_again_ends_the_previous_session(play):
+    async def scenario(w):
+        await session.sign_in(USER, token(9), "reader", "en")
+        await w.say("/login")
+        w.hc.approve()
+        await settle()
+        assert w.hc.revoked == ["rt9"] and await session.get_token(USER) == "at1"
+
+    play(scenario)
+
+
+def test_logout_admits_when_revoking_failed(play):
+    async def scenario(w):
+        await session.sign_in(USER, token(), "reader", "en")
+        w.hc.revoke_error = OAuthUnavailable("503")
+        await w.say("/logout")
+        assert "authorized-apps" in w.last.text and await session.get_token(USER) is None
+
+    play(scenario)
+
+
+def test_signed_out_user_is_always_answered(play):
+    async def scenario(w):
+        await w.say("dune")
+        assert "/login" in w.last.text
+        await w.say("/token")
+        assert "/help" in w.last.text
+        await w.tap("more:token")
+        assert "outdated" in w.sent(AnswerCallbackQuery)[-1].text
+        n = len(w.sent())
+        await w.say("just chatting", chat=GROUP)
+        assert len(w.sent()) == n
+
+    play(scenario)
+
+
+@pytest.mark.parametrize("action", ["/library", "dune"])
+def test_access_revoked_on_the_site(play, action):
+    async def scenario(w):
+        await session.sign_in(USER, token(), "reader", "en")
+        w.hc.dead.add("rt1")
+        await w.say(action)
+        assert w.last.text == "Please sign in first: /login" and await session.get_token(USER) is None
+
+    play(scenario)
+
+
+def test_rejected_token_is_renewed_and_the_request_repeated(play):
+    async def scenario(w):
+        await session.sign_in(USER, token(), "reader", "en")
+        w.hc.expired.add("at1")
+        await w.say("dune")
+        assert w.last.text == "No books found." and await session.get_token(USER) == "at2"
+
+    play(scenario)
+
+
+def test_start_and_inline_after_access_was_revoked(play):
+    async def scenario(w):
+        await session.sign_in(USER, token(), "reader", "en")
+        w.hc.dead.add("rt1")
+        await w.inline("dune")
+        assert w.sent(AnswerInlineQuery)[-1].switch_pm_parameter == "start"
+        await session.sign_in(USER, token(), "reader", "en")
+        await w.say("/start")
+        assert "CODE-1" in w.last.text
+
+    play(scenario)
+
+
+@pytest.mark.parametrize("isbn", [b"", b"9780441013593"])
+def test_import_stops_when_access_is_revoked(play, isbn):
+    csv = (
+        b"Title,Author,ISBN,ISBN13,My Rating,Exclusive Shelf\nDune,Herbert,,"
+        + isbn
+        + b",5,read\nEmma,Austen,,,4,read\n"
+    )
+
+    class Status:
+        texts = []
+
+        async def edit_text(self, text):
+            self.texts.append(text)
+
+    class Upload:
+        from_user = User(id=USER, is_bot=False, first_name="u")
+        document = type("D", (), {"file_name": "x.csv", "file_id": "1"})
+
+        class bot:
+            async def get_file(_id):
+                return type("F", (), {"file_path": "p"})
+
+            async def download_file(_path):
+                import io
+
+                return io.BytesIO(csv)
+
+        async def answer(self, *_a, **_k):
+            return Status()
+
+    async def scenario(w):
+        await session.sign_in(USER, token(), "reader", "en")
+        w.hc.dead.add("rt1")
+        state = dispatcher.fsm.get_context(w.bot, USER, USER)
+        await import_csv.process_import_file(Upload(), state, "en")
+        assert "Added 0 of 2" in Status.texts[-1]
+
+    play(scenario)

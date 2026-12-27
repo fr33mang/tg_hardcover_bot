@@ -1,5 +1,7 @@
 # Plan: Hardcover Telegram Bot
 
+> Исторический план. Вход по токену (`/token`) заменён на OAuth: см. `handlers/auth.py` и `hardcover/oauth.py`.
+
 ## Context
 
 Goodreads закрыли публичное API, старый бот (python-telegram-bot 13.0 + OAuth1) умер.

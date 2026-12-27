@@ -1,4 +1,5 @@
 import json
+from collections.abc import Awaitable, Callable
 from datetime import date
 
 import httpx
@@ -8,6 +9,10 @@ from config import HARDCOVER_API_URL
 # Hardcover used to leave `contribution` empty for the main author and name only the others
 # ("Foreword", "Translator"...). Since autumn 2026 the main author is tagged "Author" explicitly.
 _AUTHOR_ROLES = {"", "author"}
+
+
+class Unauthorized(Exception):
+    """Hardcover rejected the token: it expired or the user revoked the bot's access."""
 
 
 def is_author(contribution: dict) -> bool:
@@ -42,22 +47,25 @@ def _first_series(book_series: list[dict] | None) -> dict | None:
 
 
 class HardcoverAPI:
-    def __init__(self, token: str):
+    def __init__(self, token: str, renew_token: Callable[[str], Awaitable[str | None]] | None = None):
+        """``renew_token`` gets a token Hardcover rejected and returns a working one, or None."""
         self.token = token
-        self.headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        }
+        self._renew_token = renew_token
+
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
 
     async def execute_query(self, query: str, variables: dict | None = None) -> dict:
         async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(
-                HARDCOVER_API_URL,
-                headers=self.headers,
-                json={"query": query, "variables": variables or {}},
-            )
+            payload = {"query": query, "variables": variables or {}}
+            response = await client.post(HARDCOVER_API_URL, headers=self._headers(), json=payload)
+            if response.status_code == 401 and self._renew_token:
+                token = await self._renew_token(self.token)
+                if token:  # a 401 means nothing was executed, so mutations are safe to repeat
+                    self.token = token
+                    response = await client.post(HARDCOVER_API_URL, headers=self._headers(), json=payload)
             if response.status_code == 401:
-                raise PermissionError("Hardcover 401 → /login")  # key expired or access revoked
+                raise Unauthorized()
             response.raise_for_status()
             data = response.json()
             if "errors" in data:
@@ -135,6 +143,8 @@ class HardcoverAPI:
                     }
                 )
             return books
+        except Unauthorized:
+            raise
         except Exception:
             return []
 

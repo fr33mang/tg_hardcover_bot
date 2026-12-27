@@ -6,9 +6,9 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from api import HardcoverAPI
 from db import set_nav_context
-from i18n import get_text
+from i18n import error_text, get_text
 from screen import show_screen
-from session import get_token
+from session import get_api
 from views import PAGE_SIZE, build_book_list, row_from_book, row_from_user_book
 
 router = Router()
@@ -61,15 +61,14 @@ async def render_library(api: HardcoverAPI, lang: str) -> tuple[str, any]:
 
 @router.message(Command("library", "shelves"))
 async def cmd_library(message: Message, lang: str):
-    token = await get_token(message.from_user.id)
-    if not token:
+    api = await get_api(message.from_user.id)
+    if not api:
         await message.answer(get_text("auth_required", lang))
         return
-    api = HardcoverAPI(token)
     try:
         text, kb = await render_library(api, lang)
     except Exception as e:
-        await message.answer(get_text("error_generic", lang, e=e))
+        await message.answer(error_text(e, lang))
         return
     await set_nav_context(message.from_user.id, None)
     await show_screen(text, kb, message=message)
@@ -77,15 +76,14 @@ async def cmd_library(message: Message, lang: str):
 
 @router.callback_query(BackToLibraryCallback.filter())
 async def back_to_library_callback(callback: CallbackQuery, lang: str):
-    token = await get_token(callback.from_user.id)
-    if not token:
+    api = await get_api(callback.from_user.id)
+    if not api:
         await callback.answer(get_text("auth_required", lang), show_alert=True)
         return
-    api = HardcoverAPI(token)
     try:
         text, kb = await render_library(api, lang)
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     await set_nav_context(callback.from_user.id, None)
     await show_screen(text, kb, callback=callback)
@@ -120,16 +118,15 @@ async def render_shelf(api: HardcoverAPI, lang: str, status_id: int, offset: int
 
 @router.callback_query(ShelfPageCallback.filter())
 async def shelf_page_callback(callback: CallbackQuery, callback_data: ShelfPageCallback, lang: str):
-    token = await get_token(callback.from_user.id)
-    if not token:
+    api = await get_api(callback.from_user.id)
+    if not api:
         await callback.answer(get_text("auth_required", lang), show_alert=True)
         return
 
-    api = HardcoverAPI(token)
     try:
         screen = await render_shelf(api, lang, callback_data.status_id, callback_data.offset)
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     if screen is None:
         await callback.answer(get_text("list_empty", lang), show_alert=True)
@@ -168,16 +165,15 @@ async def render_list(api: HardcoverAPI, lang: str, list_id: int, offset: int) -
 
 @router.callback_query(ListPageCallback.filter())
 async def list_page_callback(callback: CallbackQuery, callback_data: ListPageCallback, lang: str):
-    token = await get_token(callback.from_user.id)
-    if not token:
+    api = await get_api(callback.from_user.id)
+    if not api:
         await callback.answer(get_text("auth_required", lang), show_alert=True)
         return
 
-    api = HardcoverAPI(token)
     try:
         screen = await render_list(api, lang, callback_data.list_id, callback_data.offset)
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
     if screen is None:
         await callback.answer(get_text("list_empty", lang), show_alert=True)

@@ -13,8 +13,18 @@ STRINGS: dict[str, str] = {
     "login_prompt": (
         "👋 This is a bot for <b>Hardcover.app</b>: search, shelves and lists right from Telegram.\n\n"
         "Tap the button below and approve access on the site. The code there must match this one: <code>{code}</code>\n\n"
+        "Only approve if you started this sign-in yourself.\n\n"
         "Then come back here: I'll notice on my own that you're done. The code is valid for {minutes} min."
     ),
+    "login_private_only": "You can only sign in in a private chat with the bot.",
+    "btn_open_bot": "Open the bot",
+    "logged_out_not_revoked": (
+        "Signed out, your data was removed from the bot's database. But Hardcover did not confirm that access "
+        "was revoked: check your apps at https://hardcover.app/account/api/authorized-apps"
+    ),
+    "button_outdated": "This button is outdated. Send /start.",
+    "unknown_command": "I don't know that command. See /help",
+    "import_signed_out": "Import stopped: Hardcover closed access. Added {i} of {total}. Sign in again: /login",
     "login_denied": "Access was not approved. If you change your mind: /login",
     "login_expired": "The sign-in timed out. Try again: /login",
     "login_unavailable": "Couldn't sign in with Hardcover. Try again a bit later: /login",

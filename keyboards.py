@@ -31,6 +31,11 @@ def login_keyboard(url: str, lang: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=get_text("btn_login", lang), url=url)]])
 
 
+def bot_link_keyboard(username: str, lang: str) -> InlineKeyboardMarkup:
+    url = f"https://t.me/{username}?start=login"
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=get_text("btn_open_bot", lang), url=url)]])
+
+
 def more_keyboard(lang: str) -> InlineKeyboardMarkup:
     rows = [
         [

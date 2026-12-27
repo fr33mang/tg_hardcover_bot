@@ -35,6 +35,7 @@ def run(tmp_path, monkeypatch):
     path = str(tmp_path / "bot.db")
     monkeypatch.setattr(db, "DATABASE_PATH", path)
     session._locks.clear()
+    session._retry_at.clear()
     db._lang_cache.clear()
 
     def _run(fake, scenario, left=60):
@@ -86,15 +87,50 @@ def test_other_failures_keep_the_session(run, error):
     assert token == "at" and creds.refresh_token == "rt"
 
 
+def test_failed_refresh_is_not_repeated_while_the_token_works(run):
+    fake = FakeOAuth(OAuthUnavailable("503"))
+
+    async def scenario():
+        return await asyncio.gather(*[session.get_token(USER) for _ in range(5)])
+
+    assert run(fake, scenario) == ["at"] * 5
+    assert fake.refreshed == ["rt"]
+
+
+def test_expired_token_is_refreshed_despite_a_recent_failure(run):
+    fake = FakeOAuth()
+
+    async def scenario():
+        session._retry_at[USER] = time.time() + 300
+        return await session.get_token(USER)
+
+    assert run(fake, scenario, left=-1) == "at_new"
+
+
+def test_rejected_token_is_renewed(run):
+    async def scenario():
+        renewed = await session.renew_token(USER, "at")
+        return renewed, await session.renew_token(USER, "at")  # a second request that failed with the old one
+
+    fake = FakeOAuth()
+    assert run(fake, scenario, left=WEEK) == ("at_new", "at_new")
+    assert fake.refreshed == ["rt"]
+
+
+def test_real_migration_errors_are_not_hidden(run, monkeypatch):
+    monkeypatch.setattr(db, "DEFAULT_LANG", "it's broken")
+    with pytest.raises(sqlite3.OperationalError):
+        run(FakeOAuth(), lambda: session.get_token(USER))
+
+
 @pytest.mark.parametrize("error", [None, OAuthUnavailable("down")])
 def test_sign_out_revokes_and_forgets(run, error):
     fake = FakeOAuth(error)
 
     async def scenario():
-        await session.sign_out(USER)
-        return await db.get_oauth_token(USER)
+        return await session.sign_out(USER), await db.get_oauth_token(USER)
 
-    assert run(fake, scenario) is None
+    assert run(fake, scenario) == (error is None, None)
     assert fake.revoked == ["rt"]
 
 

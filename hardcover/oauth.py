@@ -100,12 +100,12 @@ class OAuthClient:
 
     async def revoke(self, refresh_token: str) -> None:
         """End the session: the access token issued with this refresh token dies too."""
-        await self._post(REVOKE_ENDPOINT, {"token": refresh_token, "token_type_hint": "refresh_token"})
+        await self._post(REVOKE_ENDPOINT, {"token": refresh_token, "token_type_hint": "refresh_token"}, timeout=10)
 
-    async def _post(self, url: str, data: dict) -> dict:
+    async def _post(self, url: str, data: dict, timeout: float = 30) -> dict:
         try:
             async with httpx.AsyncClient(
-                timeout=30, transport=self._transport, headers={"User-Agent": self._user_agent}
+                timeout=timeout, transport=self._transport, headers={"User-Agent": self._user_agent}
             ) as client:
                 response = await client.post(url, data={**data, "client_id": self.client_id})
         except httpx.TransportError as e:

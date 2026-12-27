@@ -1,4 +1,5 @@
 import json
+import sqlite3
 
 import aiosqlite
 
@@ -31,8 +32,9 @@ async def init_db():
             try:
                 await db.execute(ddl)
                 await db.commit()
-            except Exception:
-                pass  # already applied
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e) and "no such column" not in str(e):
+                    raise  # anything but "already applied" is a real failure
         # API keys from before OAuth are not used any more: do not keep them around
         await db.execute("UPDATE users SET access_token = '' WHERE refresh_token IS NULL AND access_token != ''")
         await db.commit()

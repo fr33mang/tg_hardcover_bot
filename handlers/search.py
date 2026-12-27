@@ -12,11 +12,11 @@ from aiogram.types import (
     Message,
 )
 
-from api import HardcoverAPI
+from api import HardcoverAPI, Unauthorized
 from db import get_nav_context, set_nav_context
-from i18n import get_text
+from i18n import error_text, get_text
 from screen import show_screen
-from session import get_token
+from session import get_api
 from views import PAGE_SIZE, book_url, build_book_list, dedup_names, row_from_search
 
 router = Router()
@@ -35,11 +35,8 @@ async def cmd_search(message: Message, lang: str):
     await _do_search(message, query, lang)
 
 
-@router.message(F.text & ~F.text.startswith("/"))
+@router.message(F.chat.type == "private", F.text & ~F.text.startswith("/"))
 async def text_search(message: Message, lang: str):
-    token = await get_token(message.from_user.id)
-    if not token:
-        return
     await _do_search(message, message.text.strip(), lang)
 
 
@@ -55,16 +52,15 @@ async def render_search(api: HardcoverAPI, lang: str, query: str, page: int) -> 
 
 
 async def _do_search(message: Message, query: str, lang: str):
-    token = await get_token(message.from_user.id)
-    if not token:
+    api = await get_api(message.from_user.id)
+    if not api:
         await message.answer(get_text("auth_required", lang))
         return
 
-    api = HardcoverAPI(token)
     try:
         screen = await render_search(api, lang, query, page=1)
     except Exception as e:
-        await message.answer(get_text("search_error", lang, e=e))
+        await message.answer(error_text(e, lang, "search_error"))
         return
 
     if screen is None:
@@ -77,8 +73,8 @@ async def _do_search(message: Message, query: str, lang: str):
 
 @router.callback_query(SearchPageCallback.filter())
 async def search_page_callback(callback: CallbackQuery, callback_data: SearchPageCallback, lang: str):
-    token = await get_token(callback.from_user.id)
-    if not token:
+    api = await get_api(callback.from_user.id)
+    if not api:
         await callback.answer(get_text("auth_required", lang), show_alert=True)
         return
 
@@ -88,11 +84,10 @@ async def search_page_callback(callback: CallbackQuery, callback_data: SearchPag
         return
     query = ctx["query"]
 
-    api = HardcoverAPI(token)
     try:
         screen = await render_search(api, lang, query, page=callback_data.page)
     except Exception as e:
-        await callback.answer(get_text("error_generic", lang, e=e), show_alert=True)
+        await callback.answer(error_text(e, lang), show_alert=True)
         return
 
     if screen is None:
@@ -104,6 +99,16 @@ async def search_page_callback(callback: CallbackQuery, callback_data: SearchPag
     await callback.answer()
 
 
+async def _inline_sign_in(inline_query: InlineQuery, lang: str) -> None:
+    await inline_query.answer(
+        [],
+        cache_time=1,
+        is_personal=True,
+        switch_pm_text=get_text("inline_auth_prompt", lang),
+        switch_pm_parameter="start",
+    )
+
+
 @router.inline_query()
 async def inline_search(inline_query: InlineQuery, lang: str):
     query = inline_query.query.strip()
@@ -111,19 +116,16 @@ async def inline_search(inline_query: InlineQuery, lang: str):
         await inline_query.answer([], cache_time=1)
         return
 
-    token = await get_token(inline_query.from_user.id)
-    if not token:
-        await inline_query.answer(
-            [],
-            cache_time=1,
-            switch_pm_text=get_text("inline_auth_prompt", lang),
-            switch_pm_parameter="start",
-        )
+    api = await get_api(inline_query.from_user.id)
+    if not api:
+        await _inline_sign_in(inline_query, lang)
         return
 
-    api = HardcoverAPI(token)
     try:
         books = await api.search_books(query, limit=10)
+    except Unauthorized:
+        await _inline_sign_in(inline_query, lang)
+        return
     except Exception:
         await inline_query.answer([], cache_time=1)
         return

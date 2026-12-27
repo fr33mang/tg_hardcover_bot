@@ -13,8 +13,18 @@ STRINGS: dict[str, str] = {
     "login_prompt": (
         "👋 Это бот для <b>Hardcover.app</b>: поиск книг, полки, списки — прямо из Telegram.\n\n"
         "Нажми кнопку ниже и подтверди доступ на сайте. Код на странице должен совпадать с этим: <code>{code}</code>\n\n"
+        "Подтверждай, только если начал вход сам.\n\n"
         "Потом возвращайся сюда: я сам замечу, что всё готово. Код действует {minutes} мин."
     ),
+    "login_private_only": "Войти можно только в личном чате с ботом.",
+    "btn_open_bot": "Открыть бота",
+    "logged_out_not_revoked": (
+        "Вышел, данные из базы бота удалены. Но Hardcover не подтвердил отзыв доступа: "
+        "проверь список приложений на https://hardcover.app/account/api/authorized-apps"
+    ),
+    "button_outdated": "Кнопка устарела. Нажми /start.",
+    "unknown_command": "Не знаю такой команды. Список: /help",
+    "import_signed_out": "Импорт остановлен: Hardcover закрыл доступ. Добавлено {i} из {total}. Войди снова: /login",
     "login_denied": "Доступ не подтверждён. Если передумаешь — /login.",
     "login_expired": "Время на вход вышло. Попробуй ещё раз: /login",
     "login_unavailable": "Не получилось войти через Hardcover. Попробуй чуть позже: /login",

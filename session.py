@@ -4,60 +4,110 @@ import asyncio
 import logging
 import time
 from collections import defaultdict
+from functools import partial
 
 import db
+from api import HardcoverAPI
 from config import OAUTH
 from hardcover.oauth import OAuthError, OAuthToken, OAuthUnavailable
 
 # Access tokens live for a week. Refreshing a day early means a Hardcover hiccup at that moment
 # costs nothing (the old token still works) and a long import never outlives its token.
 REFRESH_LEEWAY = 24 * 3600
+# After a failed refresh, use the token we still have for a while instead of making every update wait.
+REFRESH_RETRY = 5 * 60
 
 # A refresh token works once and a replay revokes the session, so one refresh per user at a time.
 _locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+_retry_at: dict[int, float] = {}
+
+
+async def get_api(telegram_id: int) -> HardcoverAPI | None:
+    """An API client acting as the user, or None if they have to sign in."""
+    token = await get_token(telegram_id)
+    return HardcoverAPI(token, renew_token=partial(renew_token, telegram_id)) if token else None
 
 
 async def get_token(telegram_id: int) -> str | None:
     """A Bearer token for the API, or None if the user has to sign in."""
     current = await db.get_oauth_token(telegram_id)
-    if not current or not _needs_refresh(current):
+    if not current or not _needs_refresh(telegram_id, current):
         return current.access_token if current else None
     async with _locks[telegram_id]:
         current = await db.get_oauth_token(telegram_id)  # another update may have refreshed it meanwhile
-        if not current or not _needs_refresh(current):
+        if not current or not _needs_refresh(telegram_id, current):
             return current.access_token if current else None
         try:
-            token = await OAUTH.refresh(current.refresh_token)
-        except OAuthError as e:
-            if e.code != "invalid_grant":  # our misconfiguration, not a dead session: keep the tokens
-                logging.error("Token refresh failed for user %s: %s", telegram_id, e)
-                return current.access_token
+            token = await _refresh(telegram_id, current)
+        except (OAuthError, OAuthUnavailable):
+            return current.access_token
+        return token.access_token if token else None
+
+
+async def renew_token(telegram_id: int, rejected: str) -> str | None:
+    """A token to use instead of one Hardcover rejected; None (and signed out) if the session is over."""
+    async with _locks[telegram_id]:
+        current = await db.get_oauth_token(telegram_id)
+        if not current or current.access_token != rejected:
+            return current.access_token if current else None
+        try:
+            token = await _refresh(telegram_id, current)
+        except (OAuthError, OAuthUnavailable):
+            return None
+        return token.access_token if token else None
+
+
+async def _refresh(telegram_id: int, current: OAuthToken) -> OAuthToken | None:
+    """Refresh and store the pair (call it under the user's lock). None if the session is over.
+
+    Other failures say nothing about the session: they are raised and the stored tokens are kept.
+    """
+    try:
+        token = await OAUTH.refresh(current.refresh_token)
+    except (OAuthError, OAuthUnavailable) as e:
+        if isinstance(e, OAuthError) and e.code == "invalid_grant":
             logging.info("Hardcover session of user %s is over: %s", telegram_id, e)
             await db.clear_oauth_token(telegram_id)
             return None
-        except OAuthUnavailable as e:
-            logging.warning("Token refresh postponed for user %s: %s", telegram_id, e)
-            return current.access_token
-        await db.update_oauth_token(telegram_id, token)
-        return token.access_token
+        logging.warning("Token refresh failed for user %s: %s", telegram_id, e)
+        _retry_at[telegram_id] = time.time() + REFRESH_RETRY
+        raise
+    await db.update_oauth_token(telegram_id, token)
+    _retry_at.pop(telegram_id, None)
+    return token
 
 
 async def sign_in(telegram_id: int, token: OAuthToken, username: str | None, language: str) -> None:
+    """Store a new session and end the one it replaces."""
     async with _locks[telegram_id]:
+        previous = await db.get_oauth_token(telegram_id)
         await db.save_token(telegram_id, token, username, language)
+        _retry_at.pop(telegram_id, None)
+    if previous and previous.refresh_token != token.refresh_token:
+        await revoke(telegram_id, previous)
 
 
-async def sign_out(telegram_id: int) -> None:
-    """Forget the user and end the session on Hardcover's side too."""
+async def sign_out(telegram_id: int) -> bool:
+    """Forget the user and end the session on Hardcover's side; False if Hardcover did not confirm that."""
     async with _locks[telegram_id]:
         current = await db.get_oauth_token(telegram_id)
         await db.delete_token(telegram_id)
-    if current:
-        try:
-            await OAUTH.revoke(current.refresh_token)
-        except (OAuthError, OAuthUnavailable) as e:
-            logging.warning("Could not revoke the session of user %s: %s", telegram_id, e)
+        _retry_at.pop(telegram_id, None)
+    return await revoke(telegram_id, current) if current else True
 
 
-def _needs_refresh(token: OAuthToken) -> bool:
-    return token.expires_at - REFRESH_LEEWAY <= time.time()
+async def revoke(telegram_id: int, token: OAuthToken) -> bool:
+    try:
+        await OAUTH.revoke(token.refresh_token)
+    except (OAuthError, OAuthUnavailable) as e:
+        logging.warning("Could not revoke a session of user %s: %s", telegram_id, e)
+        return False
+    return True
+
+
+def _needs_refresh(telegram_id: int, token: OAuthToken) -> bool:
+    now = time.time()
+    if token.expires_at - REFRESH_LEEWAY > now:
+        return False
+    still_valid = token.expires_at > now
+    return not (still_valid and now < _retry_at.get(telegram_id, 0))
